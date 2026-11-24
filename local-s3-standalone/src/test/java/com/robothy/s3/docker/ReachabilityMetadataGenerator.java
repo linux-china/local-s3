@@ -267,7 +267,7 @@ public class ReachabilityMetadataGenerator {
       s3.getBucketEncryption(GetBucketEncryptionRequest.builder().bucket(bucketName).build());
       s3.deleteBucketEncryption(DeleteBucketEncryptionRequest.builder().bucket(bucketName).build());
 
-      s3.putBucketPolicy(PutBucketPolicyRequest.builder().bucket(bucketName).policy("policy").build());
+      s3.putBucketPolicy(PutBucketPolicyRequest.builder().bucket(bucketName).policy("{\"Version\":\"2012-10-17\",\"Statement\":[]}").build());
       s3.getBucketPolicy(GetBucketPolicyRequest.builder().bucket(bucketName).build());
       s3.deleteBucketPolicy(DeleteBucketPolicyRequest.builder().bucket(bucketName).build());
 

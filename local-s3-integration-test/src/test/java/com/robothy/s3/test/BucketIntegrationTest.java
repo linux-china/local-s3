@@ -146,7 +146,7 @@ public class BucketIntegrationTest {
 
     s3.createBucket(CreateBucketRequest.builder().bucket(bucketName).build());
     
-    String policyText = "Policy JSON";
+    String policyText = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::my-bucket/*\"}]}";
     s3.putBucketPolicy(PutBucketPolicyRequest.builder()
         .bucket(bucketName)
         .policy(policyText)
@@ -155,6 +155,14 @@ public class BucketIntegrationTest {
     GetBucketPolicyResponse policy = s3.getBucketPolicy(
         GetBucketPolicyRequest.builder().bucket(bucketName).build());
     assertEquals(policyText, policy.policy());
+
+    for (String malformed : new String[] {"not json at all", "{\"Statement\": \"notalist\""}) {
+      S3Exception e = assertThrows(S3Exception.class, () -> s3.putBucketPolicy(b -> b.bucket(bucketName)
+          .policy(malformed)));
+      assertEquals(400, e.statusCode());
+      assertEquals("MalformedPolicy", e.awsErrorDetails().errorCode());
+    }
+    assertEquals(policyText, s3.getBucketPolicy(b -> b.bucket(bucketName)).policy());
 
     s3.deleteBucketPolicy(DeleteBucketPolicyRequest.builder().bucket(bucketName).build());
   }

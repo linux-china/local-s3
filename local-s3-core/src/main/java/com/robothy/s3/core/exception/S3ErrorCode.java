@@ -62,6 +62,7 @@ public enum S3ErrorCode {
   //InvalidURI("InvalidURI", 400, "Couldn't parse the specified URI."),
   KeyTooLongError("KeyTooLongError", 400, "Your key is too long."),
   MalformedACLError("MalformedACLError", 400, "The XML you provided was not well-formed or did not validate against our published schema."),
+  MalformedPolicy("MalformedPolicy", 400, "Policies must be valid JSON and contain a Statement."),
   MalformedPOSTRequest("MalformedPOSTRequest", 400, "The body of your POST request is not well-formed multipart/form-data."),
   MalformedXML("MalformedXML", 400, "The XML you provided was not well-formed or did not validate against our published schema."),
   //MaxMessageLengthExceeded("MaxMessageLengthExceeded", 400, "Your request was too big."),
