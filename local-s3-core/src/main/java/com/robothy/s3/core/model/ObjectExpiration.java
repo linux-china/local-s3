@@ -25,7 +25,7 @@ public record ObjectExpiration(long expiryDate, String ruleId) {
       return null;
     }
     ObjectExpiration earliest = null;
-    for (LifecycleRule rule : LifecycleRule.parse(bucket.getLifecycle().get().configuration())) {
+    for (LifecycleRule rule : LifecycleRule.rulesOf(bucket.getLifecycle().get().configuration())) {
       if (!rule.enabled() || (rule.expirationDays() == null && rule.expirationDate() == null)
           || !rule.filter().matches(key, version.getTagging().orElse(null), version.getSize())) {
         continue;

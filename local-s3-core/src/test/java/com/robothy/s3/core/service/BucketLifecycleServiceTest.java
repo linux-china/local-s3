@@ -143,6 +143,25 @@ class BucketLifecycleServiceTest extends LocalS3ServiceTestBase {
   }
 
   @Test
+  void acceptsTheBoundsOfTheNumbers() {
+    BucketService bucketService = LocalS3Manager.createInMemoryS3Manager().bucketService();
+    bucketService.createBucket(BUCKET);
+    String configuration = rule("<ID>r</ID><Status>Enabled</Status>"
+        + "<Filter><And><ObjectSizeGreaterThan>0</ObjectSizeGreaterThan>"
+        + "<ObjectSizeLessThan>" + Long.MAX_VALUE + "</ObjectSizeLessThan></And></Filter>"
+        + "<Expiration><Days>" + BucketLifecycleService.MAX_DAYS + "</Days></Expiration>"
+        + "<Transition><Days>0</Days><StorageClass>GLACIER</StorageClass></Transition>"
+        + "<NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays>"
+        + "<NewerNoncurrentVersions>0</NewerNoncurrentVersions></NoncurrentVersionExpiration>"
+        + "<NoncurrentVersionTransition><NoncurrentDays>0</NoncurrentDays>"
+        + "<StorageClass>GLACIER</StorageClass></NoncurrentVersionTransition>"
+        + "<AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation>"
+        + "</AbortIncompleteMultipartUpload>");
+    bucketService.putBucketLifecycleConfiguration(BUCKET, configuration, null);
+    assertEquals(1, LifecycleRule.parse(configuration).size());
+  }
+
+  @Test
   void acceptsTheMaxNumberOfRules() {
     BucketService bucketService = LocalS3Manager.createInMemoryS3Manager().bucketService();
     bucketService.createBucket(BUCKET);
@@ -203,6 +222,36 @@ class BucketLifecycleServiceTest extends LocalS3ServiceTestBase {
         Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><And><Prefix>a/</Prefix><Tag><Key>k</Key>"
             + "<Value>v</Value></Tag></And></Filter>"
             + "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"), null,
+            S3ErrorCode.InvalidArgument),
+        // Numbers must be integers in range, or GET, PUT and the runs would fail to read the stored configuration.
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Days>abc</Days></Expiration>"), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Days>99999999999</Days></Expiration>"), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Days>0</Days></Expiration>"), null,
+            S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Days>-1</Days></Expiration>"), null,
+            S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Days>2147483647</Days></Expiration>"), null,
+            S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Transition><Days>-1</Days>"
+            + "<StorageClass>GLACIER</StorageClass></Transition>"), null, S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status>"
+            + "<NoncurrentVersionExpiration><NoncurrentDays>x</NoncurrentDays></NoncurrentVersionExpiration>"), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status>"
+            + "<NoncurrentVersionExpiration><NoncurrentDays>0</NoncurrentDays></NoncurrentVersionExpiration>"), null,
+            S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>1"
+            + "</NoncurrentDays><NewerNoncurrentVersions>-1</NewerNoncurrentVersions></NoncurrentVersionExpiration>"),
+            null, S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><AbortIncompleteMultipartUpload>"
+            + "<DaysAfterInitiation>0</DaysAfterInitiation></AbortIncompleteMultipartUpload>"), null,
+            S3ErrorCode.InvalidArgument),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><ObjectSizeGreaterThan>big</ObjectSizeGreaterThan>"
+            + "</Filter>" + expire), null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><And><Prefix>a/</Prefix>"
+            + "<ObjectSizeLessThan>-1</ObjectSizeLessThan></And></Filter>" + expire), null,
             S3ErrorCode.InvalidArgument),
         // A document type could declare entities that read files or URLs; it is refused rather than resolved.
         Arguments.of("<!DOCTYPE LifecycleConfiguration [<!ENTITY id SYSTEM \"file:///etc/passwd\">]>"

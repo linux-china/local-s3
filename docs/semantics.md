@@ -694,8 +694,16 @@ What is checked is the structure that Amazon S3 checks, so a configuration that 
 | An `x-amz-transition-default-minimum-object-size` other than `all_storage_classes_128K` or `varies_by_storage_class` | `400 InvalidArgument` |
 | A `Date` of an `Expiration` or a `Transition` that isn't an ISO 8601 date at midnight UTC, e.g. `20200101` | `400 InvalidArgument` |
 | A rule with `ExpiredObjectDeleteMarker` set to `true` and a `Tag` in its `Filter`, which a delete marker never matches | `400 InvalidArgument` |
+| A `Days`, `NoncurrentDays`, `NewerNoncurrentVersions` or `DaysAfterInitiation` that isn't a 32-bit integer, or an `ObjectSizeGreaterThan` or `ObjectSizeLessThan` that isn't a 64-bit integer | `400 MalformedXML` |
+| A `Days` of an `Expiration`, a `NoncurrentDays` of a `NoncurrentVersionExpiration` or a `DaysAfterInitiation` below 1; a `Days` of a `Transition`, a `NoncurrentDays` of a `NoncurrentVersionTransition`, a `NewerNoncurrentVersions` or an object size below 0 | `400 InvalidArgument` |
+| A number of days above 1,000,000, a limit of LocalS3 that keeps the `expiry-date` of `x-amz-expiration` a four-digit year | `400 InvalidArgument` |
 
-The contents of the filters and actions aren't checked beyond that. The document is stored as it was put, except that a
+The contents of the filters and actions aren't checked beyond that.
+
+A configuration stored before these checks, e.g. in the data path of an older version of LocalS3, that LocalS3 can't
+read is logged once and has no rules: its bucket keeps answering requests, without `x-amz-expiration`, and no rule of
+it is applied until it is put again or deleted. A run that fails on one bucket is logged, and the other buckets are
+still applied. The document is stored as it was put, except that a
 rule without an `ID` gets a generated one, like on Amazon S3, and `GetBucketLifecycleConfiguration` returns it as is, with the `x-amz-transition-default-minimum-object-size` it
 was put with, `all_storage_classes_128K` by default. A bucket without a configuration answers
 `404 NoSuchLifecycleConfiguration`; deleting the configuration of such a bucket succeeds.

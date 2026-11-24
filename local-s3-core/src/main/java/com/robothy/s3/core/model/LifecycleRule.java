@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,8 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A rule of a lifecycle configuration, as far as LocalS3 applies it when it is
@@ -35,6 +38,21 @@ public record LifecycleRule(String id, boolean enabled, Filter filter, Integer e
                             Integer abortIncompleteMultipartUploadDays) {
 
   private static final long DAY_MILLIS = 24L * 60 * 60 * 1000;
+
+  private static final Logger log = LoggerFactory.getLogger(LifecycleRule.class);
+
+  private static final int CACHED_CONFIGURATIONS = 256;
+
+  // Every GET, HEAD and PUT of a bucket with a configuration reads its rules for x-amz-expiration, so they are parsed
+  // once per document rather than once per request. The rules are immutable, so buckets with the same document share
+  // them; access order keeps the documents in use.
+  private static final Map<String, List<LifecycleRule>> PARSED = Collections.synchronizedMap(
+      new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, List<LifecycleRule>> eldest) {
+          return size() > CACHED_CONFIGURATIONS;
+        }
+      });
 
   /**
    * The objects that a rule applies to: those whose key starts with the prefix, that have all the tags, and whose size
@@ -107,6 +125,30 @@ public record LifecycleRule(String id, boolean enabled, Filter filter, Integer e
   public static long dueAt(long since, int days) {
     long at = since + days * DAY_MILLIS;
     return Math.ceilDiv(at, DAY_MILLIS) * DAY_MILLIS;
+  }
+
+  /**
+   * The rules of a stored lifecycle configuration, for the requests and runs that apply them.
+   *
+   * <p>A configuration that can't be read, e.g. one stored by a version of LocalS3 that didn't check its numbers, has
+   * no rules: it is logged once, and doesn't fail the requests to its bucket.
+   *
+   * @param configuration the {@code LifecycleConfiguration} XML document.
+   * @return the rules, in the order of the document; empty if the document can't be read.
+   */
+  public static List<LifecycleRule> rulesOf(String configuration) {
+    List<LifecycleRule> rules = PARSED.get(configuration);
+    if (rules != null) {
+      return rules;
+    }
+    try {
+      rules = List.copyOf(parse(configuration));
+    } catch (IllegalArgumentException e) {
+      log.warn("Ignored a stored lifecycle configuration that can't be read; put a valid one or delete it.", e);
+      rules = List.of();
+    }
+    PARSED.put(configuration, rules);
+    return rules;
   }
 
   /**

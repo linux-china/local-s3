@@ -12,6 +12,7 @@ import java.io.StringReader;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import javax.xml.stream.XMLInputFactory;
@@ -32,6 +33,12 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
   String DEFAULT_TRANSITION_MINIMUM_OBJECT_SIZE = "all_storage_classes_128K";
 
   Set<String> TRANSITION_MINIMUM_OBJECT_SIZES = Set.of("varies_by_storage_class", DEFAULT_TRANSITION_MINIMUM_OBJECT_SIZE);
+
+  /**
+   * The most days an action may wait, so that the date an object expires at keeps a four-digit year, which the HTTP
+   * date of {@code x-amz-expiration} can express.
+   */
+  int MAX_DAYS = 1_000_000;
 
   Set<String> RULE_ACTIONS = Set.of("Expiration", "Transition", "NoncurrentVersionExpiration",
       "NoncurrentVersionTransition", "AbortIncompleteMultipartUpload");
@@ -136,7 +143,16 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
         status = reader.getElementText();
       } else if ("Expiration".equals(element) || "Transition".equals(element)) {
         hasAction = true;
-        expiredObjectDeleteMarker |= validateDateOfAction(reader);
+        expiredObjectDeleteMarker |= validateDateOfAction(reader, element);
+      } else if ("NoncurrentVersionExpiration".equals(element)) {
+        hasAction = true;
+        validateNumbers(reader, element, Map.of("NoncurrentDays", 1L, "NewerNoncurrentVersions", 0L));
+      } else if ("NoncurrentVersionTransition".equals(element)) {
+        hasAction = true;
+        validateNumbers(reader, element, Map.of("NoncurrentDays", 0L, "NewerNoncurrentVersions", 0L));
+      } else if ("AbortIncompleteMultipartUpload".equals(element)) {
+        hasAction = true;
+        validateNumbers(reader, element, Map.of("DaysAfterInitiation", 1L));
       } else if ("Filter".equals(element)) {
         tagFilter = hasTag(reader);
       } else {
@@ -173,11 +189,16 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
    *
    * @return whether the action has {@code ExpiredObjectDeleteMarker} set to {@code true}.
    */
-  private static boolean validateDateOfAction(XMLStreamReader reader) throws XMLStreamException {
+  private static boolean validateDateOfAction(XMLStreamReader reader, String action) throws XMLStreamException {
     boolean expiredObjectDeleteMarker = false;
     while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
       if ("ExpiredObjectDeleteMarker".equals(reader.getLocalName())) {
         expiredObjectDeleteMarker = Boolean.parseBoolean(reader.getElementText().trim());
+        continue;
+      }
+      if ("Days".equals(reader.getLocalName())) {
+        // A transition may be due on the day an object is created; an expiration may not.
+        validateNumber(reader, action, "Expiration".equals(action) ? 1 : 0);
         continue;
       }
       if (!"Date".equals(reader.getLocalName())) {
@@ -198,6 +219,60 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
     return expiredObjectDeleteMarker;
   }
 
+  /**
+   * Validates the numbers of an action that has no date, given the minimum of each by its name, and skips the rest.
+   * Leaves the reader at the end element of the action.
+   */
+  private static void validateNumbers(XMLStreamReader reader, String action, Map<String, Long> minimums)
+      throws XMLStreamException {
+    while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
+      Long minimum = minimums.get(reader.getLocalName());
+      if (minimum == null) {
+        skipElement(reader);
+      } else {
+        validateNumber(reader, action, minimum);
+      }
+    }
+  }
+
+  /**
+   * Validates a number of days or versions, read as {@linkplain LifecycleRule#parse} reads it, and leaves the reader at
+   * its end element.
+   */
+  private static void validateNumber(XMLStreamReader reader, String action, long minimum) throws XMLStreamException {
+    String name = reader.getLocalName();
+    String text = reader.getElementText().trim();
+    int value;
+    try {
+      value = Integer.parseInt(text);
+    } catch (NumberFormatException _) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
+    if (value < minimum) {
+      throw new LocalS3InvalidArgumentException(name, text, "'" + name + "' for " + action + " action must be "
+          + (minimum > 0 ? "a positive integer" : "a nonnegative integer"));
+    }
+    if (name.endsWith("Days") && value > MAX_DAYS) {
+      throw new LocalS3InvalidArgumentException(name, text,
+          "'" + name + "' for " + action + " action must not exceed " + MAX_DAYS);
+    }
+  }
+
+  /** Validates an object size of a filter, read as {@linkplain LifecycleRule#parse} reads it. */
+  private static void validateObjectSize(XMLStreamReader reader) throws XMLStreamException {
+    String name = reader.getLocalName();
+    String text = reader.getElementText().trim();
+    long size;
+    try {
+      size = Long.parseLong(text);
+    } catch (NumberFormatException _) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
+    if (size < 0) {
+      throw new LocalS3InvalidArgumentException(name, text, "'" + name + "' must be a nonnegative integer");
+    }
+  }
+
   /** Leaves the reader at the end element of the filter, or of its {@code And}. */
   private static boolean hasTag(XMLStreamReader reader) throws XMLStreamException {
     boolean tag = false;
@@ -205,6 +280,8 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
       String element = reader.getLocalName();
       if ("And".equals(element)) {
         tag |= hasTag(reader);
+      } else if ("ObjectSizeGreaterThan".equals(element) || "ObjectSizeLessThan".equals(element)) {
+        validateObjectSize(reader);
       } else {
         tag |= "Tag".equals(element);
         skipElement(reader);

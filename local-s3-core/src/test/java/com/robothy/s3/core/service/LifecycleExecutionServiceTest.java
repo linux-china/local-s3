@@ -2,6 +2,7 @@ package com.robothy.s3.core.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.core.event.S3ChangePublisher;
 import com.robothy.s3.core.model.BucketLifecycleConfiguration;
@@ -9,6 +10,7 @@ import com.robothy.s3.core.model.answers.LifecycleActionAns;
 import com.robothy.s3.core.model.internal.BucketMetadata;
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
+import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.storage.Storage;
 import java.io.ByteArrayInputStream;
@@ -104,6 +106,33 @@ class LifecycleExecutionServiceTest {
 
     objectService.applyLifecycle(BUCKET, Instant.now().plus(Duration.ofDays(3)));
     assertTrue(bucket().getObjectMap().containsKey("gone"));
+  }
+
+  @Test
+  void aStoredConfigurationThatCantBeReadHasNoRules() {
+    // Put refuses it now, but a data path of an older version may still have it.
+    bucket().setLifecycle(new BucketLifecycleConfiguration("""
+        <LifecycleConfiguration>
+          <Rule><ID>broken</ID><Status>Enabled</Status><Expiration><Days>abc</Days></Expiration></Rule>
+        </LifecycleConfiguration>
+        """, "all_storage_classes_128K"));
+    String healthy = "healthy";
+    bucketService.createBucket(healthy);
+    byte[] content = "x".getBytes(StandardCharsets.UTF_8);
+    objectService.putObject(healthy, "tmp/a", PutObjectOptions.builder()
+        .content(new ByteArrayInputStream(content)).size(content.length).build());
+    bucketService.putBucketLifecycleConfiguration(healthy, CONFIGURATION, null);
+
+    // Requests to the bucket keep working, without x-amz-expiration.
+    assertNull(objectService.headObject(BUCKET, "keep", GetObjectOptions.builder().build()).getExpiration());
+    put("tmp/new");
+    assertTrue(bucket().getObjectMap().containsKey("tmp/new"));
+
+    // The run applies the other buckets, and nothing of the broken one.
+    List<LifecycleActionAns> actions = objectService.applyLifecycle(Instant.now().plus(Duration.ofDays(3)));
+    assertTrue(actions.stream().allMatch(a -> healthy.equals(a.bucket())));
+    assertTrue(actions.stream().anyMatch(a -> "tmp/a".equals(a.key())));
+    assertTrue(bucket().getObjectMap().containsKey("tmp/0"));
   }
 
   private BucketMetadata bucket() {

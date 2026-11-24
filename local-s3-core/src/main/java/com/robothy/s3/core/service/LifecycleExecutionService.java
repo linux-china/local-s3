@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
+import org.slf4j.LoggerFactory;
 
 /**
  * Applied on demand, at a time the caller chooses, so a test exercises expiration without waiting; see
@@ -27,12 +28,18 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
 
   String OPERATION = "LifecycleExpiration";
 
-  // Each bucket under its own write lock.
+  // Each bucket under its own write lock. A bucket that fails, e.g. one deleted since it was listed, is logged and
+  // skipped, so that it doesn't keep the rules of the other buckets from being applied.
   default List<LifecycleActionAns> applyLifecycle(Instant now) {
     List<LifecycleActionAns> actions = new ArrayList<>();
     for (BucketMetadata bucket : localS3Metadata().listBuckets()) {
       if (bucket.getLifecycle().isPresent()) {
-        actions.addAll(applyLifecycle(bucket.getBucketName(), now));
+        try {
+          actions.addAll(applyLifecycle(bucket.getBucketName(), now));
+        } catch (RuntimeException e) {
+          LoggerFactory.getLogger(LifecycleExecutionService.class)
+              .warn("Skipped the lifecycle configuration of bucket {}.", bucket.getBucketName(), e);
+        }
       }
     }
     return actions;
@@ -86,7 +93,7 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
     if (bucket == null || bucket.getLifecycle().isEmpty()) {
       return List.of();
     }
-    return LifecycleRule.parse(bucket.getLifecycle().get().configuration()).stream()
+    return LifecycleRule.rulesOf(bucket.getLifecycle().get().configuration()).stream()
         .filter(LifecycleRule::enabled)
         .toList();
   }
