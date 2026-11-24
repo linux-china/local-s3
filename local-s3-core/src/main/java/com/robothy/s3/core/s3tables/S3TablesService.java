@@ -7,9 +7,13 @@ import com.robothy.s3.core.iceberg.IcebergMetadataFiles;
 import com.robothy.s3.core.iceberg.IcebergIdentifier;
 import com.robothy.s3.core.iceberg.IcebergJson;
 import com.robothy.s3.core.service.BucketService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +55,9 @@ public final class S3TablesService {
    * the shape it expects.
    */
   public static final String WAREHOUSE_BUCKET_SUFFIX = "--table-s3";
+
+  private static final int MAX_BUCKET_NAME_LENGTH = 63;
+  private static final int WAREHOUSE_TAG_LENGTH = 8;
 
   /**
    * The only open table format that this API serves.
@@ -1765,14 +1772,37 @@ public final class S3TablesService {
   }
 
   /**
-   * The name of the bucket of the service that the tables of a table bucket are written to.
+   * The name of the bucket of the service that the tables of a table bucket are written to, see
+   * {@code docs/data-tools.md#what-it-stores-and-where}.
    *
    * @param tableBucket the name of the table bucket.
    * @return the name of the bucket, e.g. {@code sales--table-s3}.
    */
   public static String warehouseBucket(String tableBucket) {
     // A table bucket persisted before the name took Amazon's rules may still hold '_', which a bucket name may not.
-    return tableBucket.replace('_', '-') + WAREHOUSE_BUCKET_SUFFIX;
+    String base = tableBucket.replace('_', '-');
+    String bucket = base + WAREHOUSE_BUCKET_SUFFIX;
+    // A longer name is no DNS label, so virtual-hosted-style requests and clients that check the length can't reach
+    // it. The hash is of the table bucket's name, so the same table bucket keeps getting the same name.
+    return bucket.length() <= MAX_BUCKET_NAME_LENGTH ? bucket : taggedWarehouseBucket(base,
+        HexFormat.of().formatHex(sha256(tableBucket), 0, WAREHOUSE_TAG_LENGTH / 2));
+  }
+
+  /**
+   * {@code <prefix>-<tag>--table-s3}, with the prefix cut so that the name fits in a bucket name.
+   */
+  private static String taggedWarehouseBucket(String base, String tag) {
+    int room = MAX_BUCKET_NAME_LENGTH - WAREHOUSE_BUCKET_SUFFIX.length() - 1 - tag.length();
+    String prefix = base.substring(0, Math.min(base.length(), room));
+    return prefix + "-" + tag + WAREHOUSE_BUCKET_SUFFIX;
+  }
+
+  private static byte[] sha256(String value) {
+    try {
+      return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -1790,7 +1820,8 @@ public final class S3TablesService {
     } catch (BucketAlreadyExistsException _) {
       // Taken by another table bucket, or by a bucket of the service: this table bucket gets one of its own.
     }
-    String unique = bucket + "-" + UUID.randomUUID().toString().substring(0, 8);
+    String unique = taggedWarehouseBucket(tableBucket.replace('_', '-'),
+        UUID.randomUUID().toString().substring(0, WAREHOUSE_TAG_LENGTH));
     bucketService.createBucket(unique);
     log.info("Created the bucket '{}' of the table bucket '{}'; '{}' was taken.", unique, tableBucket, bucket);
     return unique;

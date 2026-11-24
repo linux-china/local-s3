@@ -83,9 +83,32 @@ class S3TablesServiceTest {
     buckets.createBucket("my-sales--table-s3");
     String arn = createTableBucket("my-sales");
     String warehouse = s3Tables.catalogOfWarehouse(arn).warehouse();
-    assertTrue(warehouse.startsWith("s3://my-sales--table-s3-"), warehouse);
+    assertTrue(warehouse.matches("s3://my-sales-[0-9a-f]{8}--table-s3"), warehouse);
     // Deleting the table bucket must not be able to take the files of the bucket with it.
     assertNotEquals("s3://my-sales--table-s3", warehouse);
+  }
+
+  @Test
+  void the_bucket_of_a_long_table_bucket_name_stays_a_valid_bucket_name() {
+    String fits = "a".repeat(53);
+    assertEquals(fits + "--table-s3", S3TablesService.warehouseBucket(fits));
+
+    String name = "a".repeat(63);
+    String bucket = S3TablesService.warehouseBucket(name);
+    assertEquals(63, bucket.length(), bucket);
+    assertTrue(bucket.matches("a{44}-[0-9a-f]{8}--table-s3"), bucket);
+    assertEquals(bucket, S3TablesService.warehouseBucket(name));
+    assertNotEquals(bucket, S3TablesService.warehouseBucket("a".repeat(62) + "b"));
+
+    String arn = createTableBucket(name);
+    assertEquals("s3://" + bucket, s3Tables.catalogOfWarehouse(arn).warehouse());
+    assertNotNull(buckets.getBucket(bucket));
+
+    // Taken: the random name must fit as well.
+    buckets.createBucket(S3TablesService.warehouseBucket("b".repeat(63)));
+    String taken = s3Tables.catalogOfWarehouse(createTableBucket("b".repeat(63))).warehouse();
+    assertTrue(taken.matches("s3://b{44}-[0-9a-f]{8}--table-s3"), taken);
+    assertNotEquals("s3://" + S3TablesService.warehouseBucket("b".repeat(63)), taken);
   }
 
   @Test

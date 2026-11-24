@@ -604,6 +604,18 @@ which against the real service it could not. Deleting the table bucket deletes t
 in it, e.g. the files of a table dropped over the Iceberg REST endpoint without `purgeRequested`, which nothing
 references any more.
 
+The bucket is named so that it stays a valid bucket name of at most 63 characters, which a DNS label and many clients
+require:
+
+- `<table-bucket>--table-s3` when that fits in 63 characters, i.e. for a table bucket name of up to 53 characters.
+- `<prefix>-<hash>--table-s3` for a longer one, where `<prefix>` is the first 44 characters of the table bucket name
+  and `<hash>` the first 8 hex digits of the SHA-256 of the whole name, so the same name always gives the same bucket.
+- `<prefix>-<random>--table-s3` when the name above is already taken by another bucket, with `<random>` 8 random hex
+  digits, so that deleting the table bucket can't take the files of a bucket it doesn't own.
+
+The name is kept with the table bucket, so a table bucket created by an earlier version keeps the bucket it has. The
+`warehouseLocation` of `GetTableBucket` says which bucket it is.
+
 The namespaces and the table pointers of each table bucket live in the store of the service, in maps of their own, so a
 `PERSISTENCE` service finds its table buckets where it left them and an `IN_MEMORY` one drops them on `reset()`, like the
 rest of its data. Two table buckets are two catalogs: the same namespace name in each is a different namespace.
