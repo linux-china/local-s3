@@ -4,6 +4,7 @@ import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.netty.http.RouterHttpRequestHandler;
 import com.robothy.netty.http.RouterHttpResponse;
 import com.robothy.s3.core.service.s3vectors.S3VectorsService;
+import com.robothy.s3.core.util.S3VectorsArnUtils;
 import com.robothy.s3.datatypes.s3vectors.request.DeleteVectorBucketRequest;
 import com.robothy.s3.rest.service.ServiceFactory;
 import com.robothy.s3.rest.utils.HttpRequestUtils;
@@ -29,7 +30,8 @@ public class DeleteVectorBucketController implements RouterHttpRequestHandler {
   @Override
   public void handle(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
     DeleteVectorBucketRequest deleteRequest = parseRequest(request);
-    s3VectorsService.deleteVectorBucket(deleteRequest.getVectorBucketName());
+    s3VectorsService.deleteVectorBucket(
+        S3VectorsArnUtils.resolveBucketName(deleteRequest.getVectorBucketName(), deleteRequest.getVectorBucketArn()));
     HttpRequestUtils.sendEmptyJsonResponse(response);
   }
 

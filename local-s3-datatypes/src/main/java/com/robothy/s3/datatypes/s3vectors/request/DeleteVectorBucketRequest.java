@@ -23,4 +23,10 @@ public class DeleteVectorBucketRequest {
   @JsonProperty("vectorBucketName")
   private String vectorBucketName;
 
+  /**
+   * The ARN of the vector bucket to delete, if no name is given.
+   */
+  @JsonProperty("vectorBucketArn")
+  private String vectorBucketArn;
+
 }

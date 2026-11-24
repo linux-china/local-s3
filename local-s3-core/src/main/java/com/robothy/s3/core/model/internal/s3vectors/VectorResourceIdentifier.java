@@ -22,8 +22,7 @@ public record VectorResourceIdentifier(String bucketName, String indexName) {
   }
 
   /**
-   * The resource of an ARN of a vector bucket, {@code arn:aws:s3vectors:::vector-bucket/{bucketName}}, or of an index,
-   * {@code arn:aws:s3vectors:::vector-bucket/{bucketName}/index/{indexName}}.
+   * The resource of an ARN of a vector bucket or of an index, see {@code docs/apis.md#supported-amazon-s3-vectors-apis}.
    *
    * @throws LocalS3VectorException if the ARN is neither.
    */

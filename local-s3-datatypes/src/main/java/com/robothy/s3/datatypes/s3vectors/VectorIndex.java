@@ -51,7 +51,7 @@ public class VectorIndex {
 
   /**
    * The Amazon Resource Name (ARN) of the vector index.
-   * Format: arn:aws:s3vectors:::vector-bucket/{bucketName}/index/{indexName}
+   * See {@code docs/apis.md#supported-amazon-s3-vectors-apis}.
    */
   @JsonProperty("indexArn")
   private String indexArn;
@@ -107,7 +107,7 @@ public class VectorIndex {
    * @return the ARN string
    */
   public static String generateArn(String bucketName, String indexName) {
-    return "arn:aws:s3vectors:::vector-bucket/" + bucketName + "/index/" + indexName;
+    return VectorBucket.generateArn(bucketName) + "/index/" + indexName;
   }
 
   /**

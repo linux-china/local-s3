@@ -4,6 +4,7 @@ import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.netty.http.RouterHttpRequestHandler;
 import com.robothy.netty.http.RouterHttpResponse;
 import com.robothy.s3.core.service.s3vectors.S3VectorsService;
+import com.robothy.s3.core.util.S3VectorsArnUtils;
 import com.robothy.s3.datatypes.s3vectors.VectorBucket;
 import com.robothy.s3.datatypes.s3vectors.request.GetVectorBucketRequest;
 import com.robothy.s3.datatypes.s3vectors.response.GetVectorBucketResponse;
@@ -41,7 +42,8 @@ public class GetVectorBucketController implements RouterHttpRequestHandler {
   }
 
   private GetVectorBucketResponse processRequest(GetVectorBucketRequest getRequest) {
-    VectorBucket vectorBucket = s3VectorsService.getVectorBucket(getRequest.getVectorBucketName());
+    VectorBucket vectorBucket = s3VectorsService.getVectorBucket(
+        S3VectorsArnUtils.resolveBucketName(getRequest.getVectorBucketName(), getRequest.getVectorBucketArn()));
     return new GetVectorBucketResponse(vectorBucket);
   }
 

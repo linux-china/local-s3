@@ -1,5 +1,6 @@
 package com.robothy.s3.datatypes.s3vectors;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.Optional;
 import lombok.AllArgsConstructor;
@@ -21,6 +22,21 @@ import lombok.NoArgsConstructor;
 public class VectorBucket {
 
   /**
+   * The region that the ARNs of the vector buckets and indexes name; the same one as the ARNs of the S3 Tables API.
+   */
+  public static final String ARN_REGION = "us-east-1";
+
+  /**
+   * The account that the ARNs of the vector buckets and indexes name; the same one as the ARNs of the S3 Tables API.
+   */
+  public static final String ARN_ACCOUNT_ID = "000000000000";
+
+  /**
+   * The prefix of the ARNs of the vector buckets, which the name of the bucket follows.
+   */
+  public static final String ARN_PREFIX = "arn:aws:s3vectors:" + ARN_REGION + ":" + ARN_ACCOUNT_ID + ":bucket/";
+
+  /**
    * The name of the vector bucket.
    * Must follow S3 bucket naming conventions.
    */
@@ -28,8 +44,9 @@ public class VectorBucket {
 
   /**
    * The Amazon Resource Name (ARN) of the vector bucket.
-   * Format: arn:aws:s3vectors:::vector-bucket/{name}
+   * See {@code docs/apis.md#supported-amazon-s3-vectors-apis}.
    */
+  @JsonProperty("vectorBucketArn")
   private String arn;
 
   /**
@@ -59,6 +76,6 @@ public class VectorBucket {
    * @return the ARN string
    */
   public static String generateArn(String bucketName) {
-    return "arn:aws:s3vectors:::vector-bucket/" + bucketName;
+    return ARN_PREFIX + bucketName;
   }
 }

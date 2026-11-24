@@ -138,14 +138,14 @@ class VectorIndexTest {
   void generateArn_withValidParameters_returnsCorrectArn() {
     String arn = VectorIndex.generateArn("my-bucket", "my-index");
     
-    assertEquals("arn:aws:s3vectors:::vector-bucket/my-bucket/index/my-index", arn);
+    assertEquals("arn:aws:s3vectors:us-east-1:000000000000:bucket/my-bucket/index/my-index", arn);
   }
 
   @Test
   void generateArn_withSpecialCharacters_returnsCorrectArn() {
     String arn = VectorIndex.generateArn("bucket-with-hyphens", "index_with_underscores");
     
-    assertEquals("arn:aws:s3vectors:::vector-bucket/bucket-with-hyphens/index/index_with_underscores", arn);
+    assertEquals("arn:aws:s3vectors:us-east-1:000000000000:bucket/bucket-with-hyphens/index/index_with_underscores", arn);
   }
 
   @Test

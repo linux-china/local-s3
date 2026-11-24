@@ -181,4 +181,37 @@ class S3VectorsArnUtilsTest {
     assertEquals(LocalS3VectorErrorType.INVALID_REQUEST, exception.getErrorType());
     assertEquals("Invalid index ARN format", exception.getMessage());
   }
+
+  @Test
+  void extractBucketNameFromArn_withAwsArn_returnsBucketName() {
+    assertEquals("my-bucket", S3VectorsArnUtils.extractBucketNameFromArn(
+        "arn:aws:s3vectors:us-east-1:000000000000:bucket/my-bucket"));
+    // The partition, region and account aren't checked.
+    assertEquals("my-bucket", S3VectorsArnUtils.extractBucketNameFromArn(
+        "arn:aws-cn:s3vectors:cn-north-1:123456789012:bucket/my-bucket"));
+  }
+
+  @Test
+  void extractFromIndexArn_withAwsArn_returnsBucketAndIndexNames() {
+    assertArrayEquals(new String[]{"my-bucket", "my-index"}, S3VectorsArnUtils.extractFromIndexArn(
+        "arn:aws:s3vectors:us-west-2:123456789012:bucket/my-bucket/index/my-index"));
+  }
+
+  @Test
+  void awsShapedArnsOfOtherServicesOrResources_areRejected() {
+    assertThrows(LocalS3VectorException.class, () -> S3VectorsArnUtils.extractBucketNameFromArn(
+        "arn:aws:s3tables:us-east-1:000000000000:bucket/my-bucket"));
+    assertThrows(LocalS3VectorException.class, () -> S3VectorsArnUtils.extractBucketNameFromArn(
+        "arn:aws:s3vectors:us-east-1:000000000000:vector-bucket/my-bucket"));
+    assertThrows(LocalS3VectorException.class, () -> S3VectorsArnUtils.extractFromIndexArn(
+        "arn:aws:s3vectors:us-east-1:000000000000:bucket/my-bucket"));
+  }
+
+  @Test
+  void arnsNameTheRegionAndAccountOfTheS3TablesArns() {
+    assertEquals(com.robothy.s3.core.s3tables.S3TablesArn.DEFAULT_ACCOUNT_ID,
+        com.robothy.s3.datatypes.s3vectors.VectorBucket.ARN_ACCOUNT_ID);
+    assertEquals(com.robothy.s3.core.constants.ServiceConstants.DEFAULT_REGION,
+        com.robothy.s3.datatypes.s3vectors.VectorBucket.ARN_REGION);
+  }
 }

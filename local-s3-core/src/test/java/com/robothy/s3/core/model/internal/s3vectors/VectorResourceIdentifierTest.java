@@ -22,6 +22,16 @@ class VectorResourceIdentifierTest {
   }
 
   @Test
+  void fromAwsArns() {
+    assertEquals(new VectorResourceIdentifier("bucket", null),
+        VectorResourceIdentifier.fromArn("arn:aws:s3vectors:us-east-1:000000000000:bucket/bucket"));
+    assertEquals(new VectorResourceIdentifier("bucket", "my-index"),
+        VectorResourceIdentifier.fromArn("arn:aws:s3vectors:us-east-1:000000000000:bucket/bucket/index/my-index"));
+    assertThrows(LocalS3VectorException.class,
+        () -> VectorResourceIdentifier.fromArn("arn:aws:s3vectors:us-east-1:000000000000:bucket/"));
+  }
+
+  @Test
   void fromInvalidArn() {
     assertThrows(LocalS3VectorException.class, () -> VectorResourceIdentifier.fromArn(null));
     assertThrows(LocalS3VectorException.class, () -> VectorResourceIdentifier.fromArn("arn:aws:s3:::bucket"));

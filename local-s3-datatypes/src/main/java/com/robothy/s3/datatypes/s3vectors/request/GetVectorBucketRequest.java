@@ -23,4 +23,10 @@ public class GetVectorBucketRequest {
   @JsonProperty("vectorBucketName")
   private String vectorBucketName;
 
+  /**
+   * The ARN of the vector bucket to retrieve, if no name is given.
+   */
+  @JsonProperty("vectorBucketArn")
+  private String vectorBucketArn;
+
 }

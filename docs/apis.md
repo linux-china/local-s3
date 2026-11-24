@@ -191,6 +191,13 @@ Besides the S3 API, a service answers a health check and a few admin endpoints; 
 
 ## Supported Amazon S3 Vectors APIs
 
+The ARNs of vector buckets and indexes have the AWS shape, with the region and account of the S3 Tables ARNs:
+`arn:aws:s3vectors:us-east-1:000000000000:bucket/<bucket>` and
+`arn:aws:s3vectors:us-east-1:000000000000:bucket/<bucket>/index/<index>`. An ARN passed in, as `vectorBucketArn`,
+`indexArn` or the `resourceArn` of the tagging operations, may name any partition, region or account, which aren't
+checked. The shape that LocalS3 answered with before 2.5, `arn:aws:s3vectors:::vector-bucket/<bucket>[/index/<index>]`,
+is still accepted.
+
 **Vector Bucket Operations:**
 + CreateVectorBucket
 + GetVectorBucket

@@ -111,6 +111,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + `S3Error` writes no field that is `null`, rather than an empty element, and gains `hostId` for the `<HostId>` of an
   error; `LocalS3Exception` gains `getKey()` and `getVersionId()` next to `getBucketName()`. Code that asserts on the
   message of a `NoSuchKey`, `NoSuchBucket` or `NoSuchVersion` reads the field instead; see [Changed](#changed).
++ **The ARNs of S3 Vectors have the AWS shape**: `arn:aws:s3vectors:us-east-1:000000000000:bucket/<bucket>` and
+  `.../bucket/<bucket>/index/<index>`, instead of `arn:aws:s3vectors:::vector-bucket/<bucket>[/index/<index>]`. An ARN
+  that a client built or read from configuration in the AWS shape is no longer rejected. The ARNs of 2.4 are still
+  accepted, but a test that asserts the ARN that `CreateVectorBucket`, `GetVectorBucket`, `GetIndex` or a listing
+  answers with needs the new shape; see [the S3 Vectors APIs](docs/apis.md#supported-amazon-s3-vectors-apis).
 + `S3ErrorCode` drops the codes that LocalS3 never answers: `IllegalVersioningConfigurationException`, `InvalidSecurity`,
   `MaxMessageLengthExceeded`, `NoLoggingStatusForKey`, `OperationAborted`, `RequestTorrentOfBucketError`,
   `TooManyBuckets` and `UserKeyMustBeSpecified`.
