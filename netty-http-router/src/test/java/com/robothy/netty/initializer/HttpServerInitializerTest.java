@@ -66,111 +66,120 @@ class HttpServerInitializerTest {
 
     EventLoopGroup parentGroup = new NioEventLoopGroup(1);
     EventLoopGroup childGroup = new NioEventLoopGroup(1);
-    int port = 18080;
-    Channel serverSocketChannel = new ServerBootstrap().group(parentGroup, childGroup)
-        .handler(new LoggingHandler(LogLevel.DEBUG))
-        .channel(NioServerSocketChannel.class)
-        .childHandler(serverInitializer)
-        .bind(port)
-        .sync()
-        .channel();
-
-
-    HttpRequest.Builder requestBuilder = HttpRequest
-        .newBuilder()
-        .version(HttpClient.Version.HTTP_1_1);
-
-    HttpResponse<String> response = HttpClient.newHttpClient()
-        .send(requestBuilder.GET().uri(new URI("http://localhost:" + port))
-            .build(), body -> {
-          assertEquals(200, body.statusCode());
-          return HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
-        });
-    assertEquals("Hello World", response.body());
-
-
-    Path staticResourceDirectory = Files.createTempDirectory("static-resource");
-    router.staticResource(staticResourceDirectory.toString());
-
-    // Test get small static file.
-    Path smallFilePath = Paths.get(staticResourceDirectory.toString(), "/small.txt");
-    Files.writeString(smallFilePath, "Hello World");
-    HttpResponse<String> smallResourceResp = HttpClient.newHttpClient()
-        .send(requestBuilder.GET()
-            .uri(new URI("http://localhost:" + port + "/small.txt"))
-            .build(), responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
-    assertEquals(200, smallResourceResp.statusCode());
-    HttpHeaders headers = smallResourceResp.headers();
-    Optional<String> contentLenOptional = headers.firstValue("Content-Length");
-    assertTrue(contentLenOptional.isPresent());
-    assertEquals(String.valueOf("Hello World".length()), contentLenOptional.get());
-    assertEquals("Hello World", smallResourceResp.body());
-
-    // Test get large static file.
-    int size = 20 * 1024 * 1024; // 20M
-    Random random = new Random(6);
-
-    Path largeFilePath = Paths.get(staticResourceDirectory.toString(), "/large.dat");
-    try (BufferedWriter bufferedWriter = Files.newBufferedWriter(largeFilePath, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-      for (int i = 0; i < size; i += 1024) {
-        char[] chars = new char[1024];
-        Arrays.fill(chars, (char) ('a' + random.nextInt(26)));
-        bufferedWriter.write(chars);
-      }
-      bufferedWriter.flush();
+    Channel serverSocketChannel;
+    try {
+      serverSocketChannel = new ServerBootstrap().group(parentGroup, childGroup)
+          .handler(new LoggingHandler(LogLevel.DEBUG))
+          .channel(NioServerSocketChannel.class)
+          .childHandler(serverInitializer)
+          .bind(0)
+          .sync()
+          .channel();
+    } catch (RuntimeException | InterruptedException e) {
+      parentGroup.shutdownGracefully();
+      childGroup.shutdownGracefully();
+      executor.shutdownGracefully();
+      throw e;
     }
-
-    HttpResponse<InputStream> largeResourceResp = HttpClient.newHttpClient()
-        .send(requestBuilder
-                .GET()
-                .uri(new URI("http://localhost:" + port + "/large.dat"))
-                .build(),
-            responseInfo -> HttpResponse.BodySubscribers.ofInputStream());
-    OptionalLong optionalSize = largeResourceResp.headers().firstValueAsLong("Content-Length");
-    assertTrue(optionalSize.isPresent());
-    assertEquals(optionalSize.getAsLong(), size);
-
-    // Test get static resource from classpath
-    router.staticResource("classpath:static");
-    HttpResponse<String> classpathResourceResp = HttpClient.newHttpClient()
-        .send(requestBuilder.GET()
-            .uri(new URI("http://localhost:" + port + "/test.html"))
-            .build(), responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
-    assertEquals(200, classpathResourceResp.statusCode());
-    assertEquals("Hello World", classpathResourceResp.body());
-    assertEquals("11", classpathResourceResp.headers().firstValue("Content-Length").get());
-    assertEquals("text/html; charset=utf-8", classpathResourceResp.headers().firstValue("Content-Type").get());
-
-    // Test default exception handler for a RuntimeException.
-    AtomicReference<RuntimeException> exceptionHolder = new AtomicReference<>();
-    router.route(HttpMethod.GET,"/test/exception", (req, resp) -> {
-      exceptionHolder.set(new RuntimeException("Unhandled."));
-      throw exceptionHolder.get();
-    });
-
-    HttpResponse<String> exceptionResponse = HttpClient.newHttpClient()
-        .send(requestBuilder.GET().uri(new URI("http://localhost:" + port + "/test/exception")).build(),
-            responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
-    exceptionHolder.get().printStackTrace(new PrintStream(out, true, StandardCharsets.UTF_8));
-    assertEquals(out.toString(StandardCharsets.UTF_8), exceptionResponse.body());
-    assertEquals("text/plain; charset=utf-8", exceptionResponse.headers().firstValue("Content-Type").get());
-
-    // Test user registered RuntimeException handler.
-    router.exceptionHandler(RuntimeException.class, (cause, req, resp) -> {
-      resp.write("Caught RuntimeException.")
-          .status(HttpResponseStatus.INTERNAL_SERVER_ERROR);
-    });
-    HttpResponse<String> customizedExceptionResp = HttpClient.newHttpClient()
-        .send(requestBuilder.GET().uri(new URI("http://localhost:" + port + "/test/exception")).build(),
-            responseInfo -> HttpResponse.BodySubscribers.ofString(Charset.defaultCharset()));
-    assertEquals("Caught RuntimeException.", customizedExceptionResp.body());
+    int port = ((InetSocketAddress) serverSocketChannel.localAddress()).getPort();
+    try {
 
 
-    serverSocketChannel.close().sync();
-    parentGroup.shutdownGracefully();
-    childGroup.shutdownGracefully();
-    executor.shutdownGracefully();
+      HttpRequest.Builder requestBuilder = HttpRequest
+          .newBuilder()
+          .version(HttpClient.Version.HTTP_1_1);
+
+      HttpResponse<String> response = HttpClient.newHttpClient()
+          .send(requestBuilder.GET().uri(new URI("http://localhost:" + port))
+              .build(), body -> {
+            assertEquals(200, body.statusCode());
+            return HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+          });
+      assertEquals("Hello World", response.body());
+
+
+      Path staticResourceDirectory = Files.createTempDirectory("static-resource");
+      router.staticResource(staticResourceDirectory.toString());
+
+      // Test get small static file.
+      Path smallFilePath = Paths.get(staticResourceDirectory.toString(), "/small.txt");
+      Files.writeString(smallFilePath, "Hello World");
+      HttpResponse<String> smallResourceResp = HttpClient.newHttpClient()
+          .send(requestBuilder.GET()
+              .uri(new URI("http://localhost:" + port + "/small.txt"))
+              .build(), responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
+      assertEquals(200, smallResourceResp.statusCode());
+      HttpHeaders headers = smallResourceResp.headers();
+      Optional<String> contentLenOptional = headers.firstValue("Content-Length");
+      assertTrue(contentLenOptional.isPresent());
+      assertEquals(String.valueOf("Hello World".length()), contentLenOptional.get());
+      assertEquals("Hello World", smallResourceResp.body());
+
+      // Test get large static file.
+      int size = 20 * 1024 * 1024; // 20M
+      Random random = new Random(6);
+
+      Path largeFilePath = Paths.get(staticResourceDirectory.toString(), "/large.dat");
+      try (BufferedWriter bufferedWriter = Files.newBufferedWriter(largeFilePath, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+        for (int i = 0; i < size; i += 1024) {
+          char[] chars = new char[1024];
+          Arrays.fill(chars, (char) ('a' + random.nextInt(26)));
+          bufferedWriter.write(chars);
+        }
+        bufferedWriter.flush();
+      }
+
+      HttpResponse<InputStream> largeResourceResp = HttpClient.newHttpClient()
+          .send(requestBuilder
+                  .GET()
+                  .uri(new URI("http://localhost:" + port + "/large.dat"))
+                  .build(),
+              responseInfo -> HttpResponse.BodySubscribers.ofInputStream());
+      OptionalLong optionalSize = largeResourceResp.headers().firstValueAsLong("Content-Length");
+      assertTrue(optionalSize.isPresent());
+      assertEquals(optionalSize.getAsLong(), size);
+
+      // Test get static resource from classpath
+      router.staticResource("classpath:static");
+      HttpResponse<String> classpathResourceResp = HttpClient.newHttpClient()
+          .send(requestBuilder.GET()
+              .uri(new URI("http://localhost:" + port + "/test.html"))
+              .build(), responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
+      assertEquals(200, classpathResourceResp.statusCode());
+      assertEquals("Hello World", classpathResourceResp.body());
+      assertEquals("11", classpathResourceResp.headers().firstValue("Content-Length").get());
+      assertEquals("text/html; charset=utf-8", classpathResourceResp.headers().firstValue("Content-Type").get());
+
+      // Test default exception handler for a RuntimeException.
+      AtomicReference<RuntimeException> exceptionHolder = new AtomicReference<>();
+      router.route(HttpMethod.GET,"/test/exception", (req, resp) -> {
+        exceptionHolder.set(new RuntimeException("Unhandled."));
+        throw exceptionHolder.get();
+      });
+
+      HttpResponse<String> exceptionResponse = HttpClient.newHttpClient()
+          .send(requestBuilder.GET().uri(new URI("http://localhost:" + port + "/test/exception")).build(),
+              responseInfo -> HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8));
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      exceptionHolder.get().printStackTrace(new PrintStream(out, true, StandardCharsets.UTF_8));
+      assertEquals(out.toString(StandardCharsets.UTF_8), exceptionResponse.body());
+      assertEquals("text/plain; charset=utf-8", exceptionResponse.headers().firstValue("Content-Type").get());
+
+      // Test user registered RuntimeException handler.
+      router.exceptionHandler(RuntimeException.class, (cause, req, resp) -> {
+        resp.write("Caught RuntimeException.")
+            .status(HttpResponseStatus.INTERNAL_SERVER_ERROR);
+      });
+      HttpResponse<String> customizedExceptionResp = HttpClient.newHttpClient()
+          .send(requestBuilder.GET().uri(new URI("http://localhost:" + port + "/test/exception")).build(),
+              responseInfo -> HttpResponse.BodySubscribers.ofString(Charset.defaultCharset()));
+      assertEquals("Caught RuntimeException.", customizedExceptionResp.body());
+    } finally {
+      serverSocketChannel.close().sync();
+      parentGroup.shutdownGracefully();
+      childGroup.shutdownGracefully();
+      executor.shutdownGracefully();
+    }
   }
 
   @Test
