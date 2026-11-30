@@ -101,16 +101,17 @@ class S3ExpressIntegrationTest {
     List<String> directoryBuckets = List.of("a--usw2-az1--x-s3", "b--usw2-az1--x-s3", "c--use1-az4--x-s3");
     directoryBuckets.forEach(bucket -> s3.createBucket(b -> b.bucket(bucket)));
 
-    ListDirectoryBucketsResponse all = s3.listDirectoryBuckets(b -> { });
+    S3Client control = s3(endpoint, true);
+    ListDirectoryBucketsResponse all = control.listDirectoryBuckets(b -> { });
     assertEquals(directoryBuckets, all.buckets().stream().map(Bucket::name).toList());
     assertEquals("us-west-2", all.buckets().get(0).bucketRegion());
     assertNull(all.continuationToken());
 
-    List<String> paged = s3.listDirectoryBucketsPaginator(b -> b.maxDirectoryBuckets(2)).buckets().stream()
+    List<String> paged = control.listDirectoryBucketsPaginator(b -> b.maxDirectoryBuckets(2)).buckets().stream()
         .map(Bucket::name).toList();
     assertEquals(directoryBuckets, paged);
 
-    ListDirectoryBucketsResponse firstPage = s3.listDirectoryBuckets(b -> b.maxDirectoryBuckets(2));
+    ListDirectoryBucketsResponse firstPage = control.listDirectoryBuckets(b -> b.maxDirectoryBuckets(2));
     assertEquals(2, firstPage.buckets().size());
     assertNotNull(firstPage.continuationToken());
 
@@ -121,8 +122,8 @@ class S3ExpressIntegrationTest {
   @Test
   void rejectsAMaxDirectoryBucketsOutOfRange() {
     URI endpoint = start(false);
-    S3Client s3 = s3(endpoint);
-    S3Exception e = assertThrows(S3Exception.class, () -> s3.listDirectoryBuckets(b -> b.maxDirectoryBuckets(1001)));
+    S3Client control = s3(endpoint, true);
+    S3Exception e = assertThrows(S3Exception.class, () -> control.listDirectoryBuckets(b -> b.maxDirectoryBuckets(1001)));
     assertEquals(400, e.statusCode());
     assertEquals("InvalidArgument", e.awsErrorDetails().errorCode());
   }
@@ -164,8 +165,17 @@ class S3ExpressIntegrationTest {
   }
 
   private S3Client s3(URI endpoint) {
+    return s3(endpoint, false);
+  }
+
+  /**
+   * {@code disableS3ExpressSessionAuth} is needed for ListDirectoryBuckets with SDK 2.59.x, see
+   * {@code docs/apis.md#supported-amazon-s3-apis}.
+   */
+  private S3Client s3(URI endpoint, boolean disableS3ExpressSessionAuth) {
     S3Client client = S3Client.builder()
         .endpointOverride(endpoint)
+        .disableS3ExpressSessionAuth(disableS3ExpressSessionAuth)
         .region(Region.US_WEST_2)
         .credentialsProvider(StaticCredentialsProvider.create(
             AwsBasicCredentials.create(ACCESS_KEY_ID, SECRET_ACCESS_KEY)))
