@@ -59,7 +59,7 @@ public class ReachabilityMetadataGenerator {
    * the native executable; the {@code collectReachabilityMetadata} Gradle task passes it in.
    */
   private static final String NATIVE_IMAGE = System.getProperty("graalvm.native-image",
-      "ghcr.io/graalvm/native-image-community:25i4-ol10");
+      "ghcr.io/graalvm/native-image-community:25i6-ol10");
 
   /**
    * Directory that the tracing agent writes the metadata to, a {@code META-INF/native-image/<group-id>/<artifact-id>}
