@@ -45,8 +45,8 @@ public interface RestoreObjectService extends LocalS3MetadataApplicable {
             "Restore is not allowed for the object's current storage class");
       }
       boolean restored = Objects.nonNull(activeRestoreExpiryDate(versionedObjectMetadata));
-      versionedObjectMetadata.setRestoreExpiryDate(restoreExpiryDate(System.currentTimeMillis(), days));
       objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
+      versionedObjectMetadata.setRestoreExpiryDate(restoreExpiryDate(System.currentTimeMillis(), days));
       return restored;
     });
   }

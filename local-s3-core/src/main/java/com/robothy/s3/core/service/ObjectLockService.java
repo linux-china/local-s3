@@ -85,8 +85,8 @@ public interface ObjectLockService extends LocalS3MetadataApplicable {
       ResolvedVersion resolved = resolveVersion(objectMetadata, key, versionId);
       ObjectLock changed = change.apply(Objects.requireNonNullElse(resolved.version().getObjectLock(),
           ObjectLock.NONE));
-      resolved.version().setObjectLock(changed.isEmpty() ? null : changed);
       objectMetadata.markVersionChanged(resolved.versionId());
+      resolved.version().setObjectLock(changed.isEmpty() ? null : changed);
     });
   }
 

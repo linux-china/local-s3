@@ -26,8 +26,8 @@ public interface ObjectAclService extends LocalS3MetadataApplicable {
         throw new MethodNotAllowedException("Cannot put object ACL to a delete marker.");
       }
 
-      versionedObjectMetadata.setAcl(acl);
       objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
+      versionedObjectMetadata.setAcl(acl);
       String returnedVersion = VersionedObjectUtils.resolveReturnedVersion(bucketMetadata, objectMetadata, versionId);
       publishChange(S3Change.objectVersion(S3ChangeType.OBJECT_ACL_PUT, "PutObjectAcl", bucketName, key,
           returnedVersion, versionedObjectMetadata.getSize(), versionedObjectMetadata.getEtag(),
