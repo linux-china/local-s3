@@ -271,6 +271,12 @@ read when `returnData` is set, with `InternalServerException`. `GetVectors` answ
 instead of with an empty `data`. Both read under the read lock of the vector bucket, as `QueryVectors` does, so a
 concurrent `PutVectors` or `DeleteVectors` doesn't drop the data of a vector while it's being read.
 
+`DeleteVectors` is idempotent, as on AWS: a key that the index doesn't hold is deleted already, so the request succeeds
+for it. A failure of the storage fails the whole request with `InternalServerException` rather than listing the key
+among the error keys, which an SDK ignores; a persistent service then rolls the request back, so none of its vectors is
+deleted. `GetVectors` likewise answers only a vector that doesn't
+exist, or whose data can't be read, among the error keys; any other failure fails the request.
+
 `ListVectorBuckets` and `ListIndexes` list in the order of the names, and their `nextToken` marks the last name of the
 page in the same way: a listing continues after that name however buckets or indexes are created or deleted between
 the pages. The token isn't bound to `prefix`, so a `prefix` changed between pages continues after that name too.

@@ -45,63 +45,44 @@ public interface GetVectorsService extends S3VectorsMetadataAware, S3VectorsStor
         }
     }
 
-    private void processVectorKeys(List<String> keys, VectorIndexMetadata indexMetadata, 
+    /**
+     * Only a missing vector, or a vector whose data is missing, is answered among the error keys; any other failure
+     * propagates rather than reading as a missing vector.
+     */
+    private void processVectorKeys(List<String> keys, VectorIndexMetadata indexMetadata,
                                   Boolean returnData, Boolean returnMetadata,
                                   List<GetOutputVector> vectors, List<String> errorVectorKeys) {
         for (String key : keys) {
-            try {
-                processVectorKey(key, indexMetadata, returnData, returnMetadata, vectors);
-            } catch (Exception _) {
+            GetOutputVector vector = createOutputVector(key, indexMetadata.getVectorObject(key), returnData, returnMetadata);
+            if (vector == null) {
                 errorVectorKeys.add(key);
+            } else {
+                vectors.add(vector);
             }
         }
     }
 
-    private void processVectorKey(String key, VectorIndexMetadata indexMetadata, 
-                                 Boolean returnData, Boolean returnMetadata,
-                                 List<GetOutputVector> vectors) {
-        VectorObjectMetadata vectorMetadata = findVectorMetadata(key, indexMetadata);
-        if (vectorMetadata == null) {
-            throw new LocalS3VectorException(LocalS3VectorErrorType.NOT_FOUND, "Vector not found: " + key);
-        }
-
-        GetOutputVector vector = createOutputVector(key, vectorMetadata, returnData, returnMetadata);
-        vectors.add(vector);
-    }
-
-    private VectorObjectMetadata findVectorMetadata(String key, VectorIndexMetadata indexMetadata) {
-        return indexMetadata.getVectorObject(key);
-    }
-
+    /**
+     * A vector whose data is missing gets no output vector, as a {@code data} without values would read as if
+     * returnData weren't set.
+     */
     private GetOutputVector createOutputVector(String key, VectorObjectMetadata vectorMetadata,
                                               Boolean returnData, Boolean returnMetadata) {
-        PutInputVector.VectorData data = shouldIncludeData(returnData) ? vectorData(vectorMetadata) : null;
-        JsonNode metadata = shouldIncludeMetadata(returnMetadata) ? vectorMetadata.getMetadata() : null;
-        return new GetOutputVector(data, key, metadata);
-    }
-
-    private boolean shouldIncludeData(Boolean returnData) {
-        return Boolean.TRUE.equals(returnData);
-    }
-
-    private boolean shouldIncludeMetadata(Boolean returnMetadata) {
-        return Boolean.TRUE.equals(returnMetadata);
-    }
-
-    /**
-     * A vector whose data is missing is answered among the error keys, as a {@code data} without values would read as
-     * if returnData weren't set.
-     */
-    private PutInputVector.VectorData vectorData(VectorObjectMetadata vectorMetadata) {
-        Long storageId = vectorMetadata.getStorageId();
-        float[] vectorData = storageId == null ? null : vectorStorage().getVectorData(storageId);
-        if (vectorData == null) {
-            throw new LocalS3VectorException(LocalS3VectorErrorType.INTERNAL_SERVER_ERROR,
-                "The data of vector " + vectorMetadata.getVectorId() + " is missing");
+        if (vectorMetadata == null) {
+            return null;
         }
-        PutInputVector.VectorData data = new PutInputVector.VectorData();
-        data.setValues(vectorData);
-        return data;
+        PutInputVector.VectorData data = null;
+        if (Boolean.TRUE.equals(returnData)) {
+            Long storageId = vectorMetadata.getStorageId();
+            float[] values = storageId == null ? null : vectorStorage().getVectorData(storageId);
+            if (values == null) {
+                return null;
+            }
+            data = new PutInputVector.VectorData();
+            data.setValues(values);
+        }
+        JsonNode metadata = Boolean.TRUE.equals(returnMetadata) ? vectorMetadata.getMetadata() : null;
+        return new GetOutputVector(data, key, metadata);
     }
 
     private GetVectorsResponse buildResponse(List<GetOutputVector> vectors, List<String> errorVectorKeys) {

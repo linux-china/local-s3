@@ -10,6 +10,8 @@ import com.robothy.s3.core.model.internal.s3vectors.VectorObjectMetadata;
 import com.robothy.s3.core.service.BucketGuard;
 import com.robothy.s3.core.storage.s3vectors.VectorStorage;
 import com.robothy.s3.datatypes.s3vectors.response.GetVectorsResponse;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,26 @@ class GetVectorsServiceTest {
     GetVectorsResponse response = service.getVectors("bucket", "index", List.of("vector1"), true, false);
     assertTrue(response.vectors().isEmpty());
     assertEquals(List.of("vector1"), response.errorVectorKeys());
+  }
+
+  @Test
+  void getVectors_withMissingKey_answersTheKeyAsAnError() {
+    TestGetVectorsService service = new TestGetVectorsService();
+    when(service.mockVectorStorage.getVectorData(1L)).thenReturn(new float[]{1.0f});
+
+    GetVectorsResponse response = service.getVectors("bucket", "index", List.of("vector1", "missing"), true, false);
+    assertEquals(1, response.vectors().size());
+    assertEquals("vector1", response.vectors().getFirst().key());
+    assertEquals(List.of("missing"), response.errorVectorKeys());
+  }
+
+  @Test
+  void getVectors_withStorageFailure_failsTheRequest() {
+    TestGetVectorsService service = new TestGetVectorsService();
+    when(service.mockVectorStorage.getVectorData(1L)).thenThrow(new UncheckedIOException(new IOException("disk")));
+
+    assertThrows(UncheckedIOException.class,
+        () -> service.getVectors("bucket", "index", List.of("vector1"), true, false));
   }
 
   @Test

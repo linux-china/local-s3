@@ -13,6 +13,8 @@ import com.robothy.s3.core.storage.s3vectors.VectorStorage;
 import com.robothy.s3.datatypes.s3vectors.response.DeleteVectorsResponse;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -102,7 +104,7 @@ class DeleteVectorsServiceTest {
   }
 
   @Test
-  void deleteVectors_withNonExistentVector_addsToErrorList() {
+  void deleteVectors_withNonExistentVector_succeedsForTheKey() {
     TestDeleteVectorsService service = new TestDeleteVectorsService();
     VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
     bucketMetadata.setVectorBucketName("bucket");
@@ -116,10 +118,8 @@ class DeleteVectorsServiceTest {
     DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
 
     assertNotNull(response);
-    assertNull(response.deletedVectorKeys());
-    assertNotNull(response.errorVectorKeys());
-    assertEquals(1, response.errorVectorKeys().size());
-    assertEquals("nonexistent", response.errorVectorKeys().get(0));
+    assertEquals(List.of("nonexistent"), response.deletedVectorKeys());
+    assertNull(response.errorVectorKeys());
   }
 
   @Test
@@ -141,14 +141,8 @@ class DeleteVectorsServiceTest {
     DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
 
     assertNotNull(response);
-    assertNotNull(response.deletedVectorKeys());
-    assertNotNull(response.errorVectorKeys());
-
-    assertEquals(1, response.deletedVectorKeys().size());
-    assertEquals("vector1", response.deletedVectorKeys().get(0));
-
-    assertEquals(1, response.errorVectorKeys().size());
-    assertEquals("nonexistent", response.errorVectorKeys().get(0));
+    assertEquals(List.of("vector1", "nonexistent"), response.deletedVectorKeys());
+    assertNull(response.errorVectorKeys());
   }
 
   @Test
@@ -262,7 +256,7 @@ class DeleteVectorsServiceTest {
   }
 
   @Test
-  void deleteVectors_withStorageException_addsToErrorList() {
+  void deleteVectors_withStorageException_failsTheRequest() {
     TestDeleteVectorsService service = new TestDeleteVectorsService();
     VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
     bucketMetadata.setVectorBucketName("bucket");
@@ -274,20 +268,15 @@ class DeleteVectorsServiceTest {
     indexMetadata.addVectorObject(vectorMetadata);
 
     service.bucketMap.put("bucket", bucketMetadata);
-    when(service.mockVectorStorage.deleteVectorData(1L)).thenThrow(new RuntimeException("Storage error"));
+    when(service.mockVectorStorage.deleteVectorData(1L)).thenThrow(new UncheckedIOException(new IOException("disk")));
 
     List<String> keys = List.of("vector1");
-    DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
-
-    assertNotNull(response);
-    assertNull(response.deletedVectorKeys());
-    assertNotNull(response.errorVectorKeys());
-    assertEquals(1, response.errorVectorKeys().size());
-    assertEquals("vector1", response.errorVectorKeys().get(0));
+    assertThrows(UncheckedIOException.class, () -> service.deleteVectors("bucket", "index", keys));
+    assertNotNull(indexMetadata.getVectorObject("vector1"));
   }
 
   @Test
-  void deleteVectors_withMetadataException_addsToErrorList() {
+  void deleteVectors_withMetadataException_failsTheRequest() {
     TestDeleteVectorsService service = new TestDeleteVectorsService();
     VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
     bucketMetadata.setVectorBucketName("bucket");
@@ -303,17 +292,12 @@ class DeleteVectorsServiceTest {
     doThrow(new RuntimeException("Metadata error")).when(indexMetadata).removeVectorObject("vector1");
 
     List<String> keys = List.of("vector1");
-    DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
-
-    assertNotNull(response);
-    assertNull(response.deletedVectorKeys());
-    assertNotNull(response.errorVectorKeys());
-    assertEquals(1, response.errorVectorKeys().size());
-    assertEquals("vector1", response.errorVectorKeys().get(0));
+    RuntimeException e = assertThrows(RuntimeException.class, () -> service.deleteVectors("bucket", "index", keys));
+    assertEquals("Metadata error", e.getMessage());
   }
 
   @Test
-  void deleteVectors_withPartialFailures_handlesCorrectly() {
+  void deleteVectors_withAStorageFailureOfOneKey_failsTheRequest() {
     TestDeleteVectorsService service = new TestDeleteVectorsService();
     VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
     bucketMetadata.setVectorBucketName("bucket");
@@ -328,20 +312,12 @@ class DeleteVectorsServiceTest {
 
     service.bucketMap.put("bucket", bucketMetadata);
 
-    // vector1 succeeds, vector2 fails in storage, nonexistent fails in metadata
     when(service.mockVectorStorage.deleteVectorData(1L)).thenReturn(true);
-    when(service.mockVectorStorage.deleteVectorData(2L)).thenThrow(new RuntimeException("Storage error"));
+    when(service.mockVectorStorage.deleteVectorData(2L)).thenThrow(new UncheckedIOException(new IOException("disk")));
 
     List<String> keys = List.of("vector1", "vector2", "nonexistent");
-    DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
-
-    assertNotNull(response);
-    assertEquals(1, response.deletedVectorKeys().size());
-    assertEquals("vector1", response.deletedVectorKeys().get(0));
-
-    assertEquals(2, response.errorVectorKeys().size());
-    assertTrue(response.errorVectorKeys().contains("vector2"));
-    assertTrue(response.errorVectorKeys().contains("nonexistent"));
+    assertThrows(UncheckedIOException.class, () -> service.deleteVectors("bucket", "index", keys));
+    assertNotNull(indexMetadata.getVectorObject("vector2"));
   }
 
   @Test
@@ -370,7 +346,7 @@ class DeleteVectorsServiceTest {
   }
 
   @Test
-  void deleteVectors_withAllFailedDeletions_returnsOnlyErrorList() {
+  void deleteVectors_withOnlyNonExistentKeys_succeeds() {
     TestDeleteVectorsService service = new TestDeleteVectorsService();
     VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
     bucketMetadata.setVectorBucketName("bucket");
@@ -384,10 +360,8 @@ class DeleteVectorsServiceTest {
     DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
 
     assertNotNull(response);
-    assertNull(response.deletedVectorKeys());
-    assertEquals(2, response.errorVectorKeys().size());
-    assertTrue(response.errorVectorKeys().contains("nonexistent1"));
-    assertTrue(response.errorVectorKeys().contains("nonexistent2"));
+    assertEquals(List.of("nonexistent1", "nonexistent2"), response.deletedVectorKeys());
+    assertNull(response.errorVectorKeys());
   }
 
   @Test
@@ -438,10 +412,9 @@ class DeleteVectorsServiceTest {
     DeleteVectorsResponse response = service.deleteVectors("bucket", "index", keys);
 
     assertNotNull(response);
-    assertEquals(1, response.deletedVectorKeys().size());
-    assertEquals(1, response.errorVectorKeys().size());
-    assertTrue(response.deletedVectorKeys().contains("vector1"));
-    assertTrue(response.errorVectorKeys().contains("vector1"));
+    assertEquals(List.of("vector1", "vector1"), response.deletedVectorKeys());
+    assertNull(response.errorVectorKeys());
+    verify(service.mockVectorStorage, times(1)).deleteVectorData(1L);
   }
 
   private VectorObjectMetadata createVectorMetadata(String vectorId, Long storageId) {
