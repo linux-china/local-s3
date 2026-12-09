@@ -58,3 +58,7 @@ Local S3 Spring Boot Starter，主要是将应用转换为一个S3 Server，接�
 - **用 `docs/<file>.md#<anchor>` 引用文档**：写成 `{@code docs/semantics.md#conditional-requests}`。`DocumentationReferencesTest` 校验代码注释里的引用，以及 README、docs 之间的相对链接，标题改名后测试会失败，需同步修正引用。
 - **公开 API 的 Javadoc 例外**：`LocalS3Builder`、`LocalS3Config`、`S3Change` 等用户在 IDE 中直接阅读的类型，保留完整的 `@param` / 用法说明。
 - 修改行为时，先改文档，再改代码；`SupportedApiDocumentationTest` 与 `DocumentationReferencesTest` 用来防止两者漂移。
+  
+## 参考文档
+
+- Actions are supported by Amazon S3: https://docs.aws.amazon.com/AmazonS3/latest/API/API_Operations.html
