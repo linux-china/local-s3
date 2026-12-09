@@ -18,9 +18,9 @@ final class S3Subresources {
       "abac", "accelerate", "acl", "analytics", "annotation", "attributes", "cors", "default-storage-class", "delete",
       "encryption", "intelligent-tiering", "inventory", "legal-hold", "lifecycle", "location", "logging",
       "metadataAnnotationTable", "metadataConfiguration", "metadataInventoryTable", "metadataJournalTable",
-      "metadataTable", "metrics", "notification", "object-lock", "ownershipControls", "policy", "policyStatus",
-      "publicAccessBlock", "renameObject", "replication", "requestPayment", "restore", "retention", "select", "session",
-      "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website");
+      "metadataTable", "metrics", "notification", "object-lock", "ownershipControls", "part", "policy",
+      "policyStatus", "publicAccessBlock", "renameObject", "replication", "requestPayment", "restore", "retention",
+      "select", "session", "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website");
 
   private S3Subresources() {
   }

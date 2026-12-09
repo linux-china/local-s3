@@ -41,6 +41,7 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + GetObjectAcl
 + PutObjectAcl
 + GetObjectAttributes
++ GetPart
 + GetObjectLegalHold
 + GetObjectLockConfiguration
 + GetObjectRetention

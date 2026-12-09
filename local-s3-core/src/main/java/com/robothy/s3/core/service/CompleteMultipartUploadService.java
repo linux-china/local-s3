@@ -120,6 +120,7 @@ public interface CompleteMultipartUploadService extends LocalS3MetadataApplicabl
       long partSize = partSize(part.getKey(), part.getValue());
       layout.add(ObjectPartMetadata.builder()
           .partNumber(part.getKey())
+          .etag(part.getValue().getEtag())
           .size(partSize)
           .fileId(part.getValue().getFileId())
           .checksum(part.getValue().getChecksum())
@@ -234,7 +235,7 @@ public interface CompleteMultipartUploadService extends LocalS3MetadataApplicabl
    * The version ID that the completion of an upload answered, which {@linkplain PutObjectService#addVersion} decides:
    * the version itself in a bucket with versioning, and the null version otherwise.
    */
-  private static String answeredVersionId(BucketMetadata bucketMetadata, ObjectMetadata object, String versionId) {
+  static String answeredVersionId(BucketMetadata bucketMetadata, ObjectMetadata object, String versionId) {
     if (!versionId.equals(object.getVirtualVersion().orElse(null))) {
       return versionId;
     }

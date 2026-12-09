@@ -122,6 +122,10 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 
 ### Added
 
++ **GetPart**: `GET /{Key}?part&partNumber=N&uploadId=ID`, which `ListParts` answered, reads one part of a multipart
+  upload in progress or completed, with a `Range` if any, and answers its entity tag and
+  `x-amz-multipart-upload-status`; see [reading a part of an upload](docs/semantics.md#reading-a-part-of-an-upload).
+  The AWS SDK for Java the tests run against is 2.60.2, which has the operation.
 + **Default storage class of a bucket**: `PutBucketDefaultStorageClass` and `GetBucketDefaultStorageClass`, whose
   requests were taken for `CreateBucket` and `ListObjects`, set and answer `STANDARD` or `INTELLIGENT_TIERING`.
   `PutObject`, `PostObject`, `CopyObject` and `CreateMultipartUpload` that name no `x-amz-storage-class` store the

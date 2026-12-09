@@ -84,6 +84,7 @@ final class SessionPolicyAuthorizer {
       entry("GetObjectRetention", "s3:GetObjectRetention"),
       entry("GetObjectTagging", "s3:GetObjectTagging"),
       entry("GetObjectTorrent", "s3:GetObjectTorrent"),
+      entry("GetPart", "s3:GetObject"),
       entry("GetPublicAccessBlock", "s3:GetBucketPublicAccessBlock"),
       entry("HeadBucket", "s3:ListBucket"),
       entry("HeadObject", "s3:GetObject"),

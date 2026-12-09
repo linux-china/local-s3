@@ -516,7 +516,8 @@ public class LocalS3RouterFactory {
 
   /**
    * The operations that read an object, its metadata, its tags or its annotations, i.e. the {@code GET} and
-   * {@code HEAD} requests addressed at one. {@code ListParts} is here as well: it reads the parts of an upload.
+   * {@code HEAD} requests addressed at one. {@code GetPart} and {@code ListParts} are here as well: they read the parts
+   * of an upload.
    */
   private static void objectReadRoutes(Routes routes, ServiceFactory factory, SharedControllers shared) {
     routes
@@ -533,7 +534,8 @@ public class LocalS3RouterFactory {
         .add("HeadObject", HEAD, BUCKET_KEY_PATH, new HeadObjectController(factory))
         .add("ListObjectAnnotations", GET, BUCKET_KEY_PATH, has("annotation").andHasNot("annotationName"),
             shared.objectAnnotation()::list)
-        .add("ListParts", GET, BUCKET_KEY_PATH, has("uploadId"), new ListPartsController(factory));
+        .add("GetPart", GET, BUCKET_KEY_PATH, has("part", "uploadId"), new GetPartController(factory))
+        .add("ListParts", GET, BUCKET_KEY_PATH, has("uploadId").andHasNot("part"), new ListPartsController(factory));
   }
 
   /**
