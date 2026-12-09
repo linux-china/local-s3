@@ -255,6 +255,32 @@ class LocalS3Test {
   }
 
   @Test
+  void rejectsAnAnnotationThatDeclaresALargerPayloadBeforeItsBodyIsSent() throws Exception {
+    LocalS3 localS3 = LocalS3.builder().port(-1).buckets("annotated").build();
+    localS3.start();
+    try {
+      // No body follows: the head alone is answered, instead of 100 Continue.
+      String response = sendRawRequest(localS3.getPort(), "PUT /annotated/k?annotation&annotationName=n HTTP/1.1\r\n"
+          + "Host: 127.0.0.1\r\n"
+          + "Content-Length: " + (1024 * 1024 + 1) + "\r\n"
+          + "Expect: 100-continue\r\n\r\n");
+      assertTrue(response.startsWith("HTTP/1.1 400"), response);
+      assertTrue(response.contains("<Code>EntityTooLarge</Code>"), response);
+
+      String chunked = sendRawRequest(localS3.getPort(), "PUT /annotated/k?annotation&annotationName=n HTTP/1.1\r\n"
+          + "Host: 127.0.0.1\r\n"
+          + "x-amz-content-sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER\r\n"
+          + "x-amz-decoded-content-length: " + (1024 * 1024 + 1) + "\r\n"
+          + "Content-Length: " + (2 * 1024 * 1024) + "\r\n"
+          + "Expect: 100-continue\r\n\r\n");
+      assertTrue(chunked.startsWith("HTTP/1.1 400"), chunked);
+      assertTrue(chunked.contains("<Code>EntityTooLarge</Code>"), chunked);
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
   void shutdownRemovesShutdownHook() throws Exception {
     LocalS3 localS3 = LocalS3.builder().port(-1).build();
     localS3.start();

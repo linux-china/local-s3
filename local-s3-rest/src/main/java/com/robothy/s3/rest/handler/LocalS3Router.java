@@ -7,6 +7,7 @@ import com.robothy.netty.router.Route;
 import com.robothy.netty.router.Router;
 import com.robothy.s3.core.exception.LocalS3RequestException;
 import com.robothy.s3.core.exception.S3ErrorCode;
+import com.robothy.s3.core.service.ObjectAnnotationService;
 import com.robothy.s3.rest.handler.iceberg.IcebergCatalogController;
 import com.robothy.s3.rest.handler.s3tables.S3TablesController;
 import com.robothy.s3.rest.handler.s3vectors.VectorResourceRequests;
@@ -381,6 +382,10 @@ class LocalS3Router extends AbstractRouter implements RequestHeadVerifier {
    */
   @Override
   public RequestHeadVerifier.Outcome verifyHead(RouterHttpRequest head) {
+    if (ObjectAnnotationController.declaresTooLargePayload(head)) {
+      return new RequestHeadVerifier.Rejection(S3ErrorCode.EntityTooLarge,
+          "The annotation payload exceeds " + ObjectAnnotationService.MAX_PAYLOAD_BYTES + " bytes.");
+    }
     // The credentials of a form upload are fields of its body, so it can only be verified once the body is received.
     // An STS or KMS request is small, and verified once it is received, so that a rejection is answered in the error
     // format of that service.
