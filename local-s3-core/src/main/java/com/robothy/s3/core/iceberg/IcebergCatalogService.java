@@ -321,7 +321,8 @@ public final class IcebergCatalogService {
     }
 
     String metadataLocation = writeMetadata(location, 0, metadata);
-    IcebergTableRecord record = new IcebergTableRecord(namespace, name, false, metadataLocation, null, 0);
+    IcebergTableRecord record = new IcebergTableRecord(namespace, name, false, metadataLocation, null, 0,
+        location);
     if (!store.putTableIfAbsent(record)) {
       throw nameTaken(identifier, false);
     }
@@ -358,7 +359,8 @@ public final class IcebergCatalogService {
     while (true) {
       IcebergTableRecord existing = overwrite ? store.getTable(identifier) : null;
       if (existing == null) {
-        if (store.putTableIfAbsent(new IcebergTableRecord(namespace, name, views, metadataLocation, null, version))) {
+        if (store.putTableIfAbsent(new IcebergTableRecord(namespace, name, views, metadataLocation, null, version,
+            locationOf(metadata)))) {
           break;
         }
         if (!overwrite) {
@@ -367,7 +369,7 @@ public final class IcebergCatalogService {
       } else if (existing.view()) {
         throw nameTaken(identifier, false);
       } else if (store.replaceTable(existing, new IcebergTableRecord(namespace, name, false, metadataLocation,
-          existing.metadataLocation(), version))) {
+          existing.metadataLocation(), version, locationOf(metadata)))) {
         break;
       }
       // Another request created, committed to or dropped the table in between: overwrite what is there now.
@@ -428,8 +430,17 @@ public final class IcebergCatalogService {
   @Nullable
   public String locationOf(IcebergIdentifier identifier) {
     IcebergTableRecord record = requireTable(identifier, false);
-    String location = IcebergJson.read(files.read(record.metadataLocation())).path("location").asString(null);
-    return location == null || location.isBlank() ? null : IcebergJson.stripTrailingSlash(location);
+    if (record.location() != null) {
+      return record.location();
+    }
+    String location = locationOf(IcebergJson.read(files.read(record.metadataLocation())));
+    return location == null ? null : IcebergJson.stripTrailingSlash(location);
+  }
+
+  @Nullable
+  private static String locationOf(ObjectNode metadata) {
+    String location = metadata.path("location").asString(null);
+    return location == null || location.isBlank() ? null : location;
   }
 
   /**
@@ -463,8 +474,8 @@ public final class IcebergCatalogService {
     }
     // Reading it is what tells a client that wrote its metadata file somewhere LocalS3 doesn't serve, or didn't write
     // it at all, before the pointer of the table is moved to a file that no reader could then open.
-    files.read(metadataLocation);
-    if (!store.replaceTable(record, record.committed(metadataLocation))) {
+    String location = locationOf(IcebergJson.read(files.read(metadataLocation)));
+    if (!store.replaceTable(record, record.committed(metadataLocation, location))) {
       throw IcebergCatalogException.commitFailed("Cannot commit to " + identifier
           + ": it changed while this commit was being prepared. Refresh the table and try again.");
     }
@@ -488,12 +499,13 @@ public final class IcebergCatalogService {
     Commit commit = prepareCommit(identifier, request, views);
     if (commit.base() == null) {
       IcebergTableRecord created = new IcebergTableRecord(identifier.namespace(), identifier.name(), views,
-          commit.metadataLocation(), null, 0);
+          commit.metadataLocation(), null, 0, commit.location());
       if (!store.putTableIfAbsent(created)) {
         throw IcebergCatalogException.commitFailed(
             "Requirement failed: table already exists: " + identifier);
       }
-    } else if (!store.replaceTable(commit.base(), commit.base().committed(commit.metadataLocation()))) {
+    } else if (!store.replaceTable(commit.base(),
+        commit.base().committed(commit.metadataLocation(), commit.location()))) {
       throw IcebergCatalogException.commitFailed("Cannot commit to " + identifier
           + ": it changed while this commit was being prepared. Refresh the table and try again.");
     }
@@ -545,8 +557,9 @@ public final class IcebergCatalogService {
       try {
         moved = commit.base() == null
             ? store.putTableIfAbsent(new IcebergTableRecord(commit.identifier().namespace(),
-                commit.identifier().name(), false, commit.metadataLocation(), null, 0))
-            : store.replaceTable(commit.base(), commit.base().committed(commit.metadataLocation()));
+                commit.identifier().name(), false, commit.metadataLocation(), null, 0, commit.location()))
+            : store.replaceTable(commit.base(),
+                commit.base().committed(commit.metadataLocation(), commit.location()));
       } catch (IcebergCatalogException e) {
         // The namespace of a created table was dropped after it was prepared.
         rollback(applied);
@@ -569,8 +582,8 @@ public final class IcebergCatalogService {
       // Compare-and-set back, so that a commit that landed on the new pointer in the meantime is not overwritten.
       boolean restored = commit.base() == null
           ? store.removeTable(new IcebergTableRecord(commit.identifier().namespace(), commit.identifier().name(),
-              false, commit.metadataLocation(), null, 0))
-          : store.replaceTable(commit.base().committed(commit.metadataLocation()), commit.base());
+              false, commit.metadataLocation(), null, 0, commit.location()))
+          : store.replaceTable(commit.base().committed(commit.metadataLocation(), commit.location()), commit.base());
       if (!restored) {
         log.warn("Cannot roll back {} of a failed transaction: it changed after the transaction moved it to {}, so the"
             + " transaction is left partially applied.", commit.identifier(), commit.metadataLocation());
@@ -684,8 +697,7 @@ public final class IcebergCatalogService {
   @Nullable
   private String tableLocationOrNull(IcebergTableRecord record) {
     try {
-      String location = IcebergJson.read(files.read(record.metadataLocation())).path("location").asString(null);
-      return location == null || location.isBlank() ? null : location;
+      return locationOf(IcebergJson.read(files.read(record.metadataLocation())));
     } catch (IcebergCatalogException _) {
       // A table whose metadata file is gone can't be loaded either, so there is nothing of it left to protect.
       return null;
@@ -751,7 +763,8 @@ public final class IcebergCatalogService {
     location = IcebergJson.stripTrailingSlash(location);
     ObjectNode metadata = TableMetadataFactory.createViewMetadata(location, request);
     String metadataLocation = writeMetadata(location, 0, metadata);
-    if (!store.putTableIfAbsent(new IcebergTableRecord(namespace, name, true, metadataLocation, null, 0))) {
+    if (!store.putTableIfAbsent(new IcebergTableRecord(namespace, name, true, metadataLocation, null, 0,
+        location))) {
       throw nameTaken(identifier, true);
     }
     return loadViewResult(metadataLocation, metadata);
@@ -1011,6 +1024,11 @@ public final class IcebergCatalogService {
    */
   private record Commit(IcebergIdentifier identifier, @Nullable IcebergTableRecord base, String metadataLocation,
                         ObjectNode metadata) {
+
+    @Nullable
+    String location() {
+      return locationOf(metadata);
+    }
   }
 
 }

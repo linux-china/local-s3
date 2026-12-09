@@ -23,11 +23,11 @@ public interface DeleteVectorsService extends S3VectorsMetadataAware, S3VectorsS
       validateKeys(keys);
 
       List<String> deletedVectorKeys = new ArrayList<>();
-      List<String> errorVectorKeys = new ArrayList<>();
-
-      processVectorDeletions(keys, indexMetadata, deletedVectorKeys, errorVectorKeys);
-
-      return buildResponse(deletedVectorKeys, errorVectorKeys);
+      for (String key : keys) {
+        deleteVector(key, indexMetadata);
+        deletedVectorKeys.add(key);
+      }
+      return new DeleteVectorsResponse(deletedVectorKeys, null);
     });
   }
 
@@ -38,49 +38,20 @@ public interface DeleteVectorsService extends S3VectorsMetadataAware, S3VectorsS
     }
   }
 
-  private void processVectorDeletions(List<String> keys, VectorIndexMetadata indexMetadata,
-      List<String> deletedVectorKeys, List<String> errorVectorKeys) {
-    for (String key : keys) {
-      try {
-        deleteVector(key, indexMetadata);
-        deletedVectorKeys.add(key);
-      } catch (Exception _) {
-        errorVectorKeys.add(key);
-      }
-    }
-  }
-
+  /**
+   * Any failure but a missing key propagates, so that the bucket guard rolls the whole request back rather than
+   * answering 200 for a deletion that didn't happen: an SDK ignores the keys the response lists.
+   */
   private void deleteVector(String key, VectorIndexMetadata indexMetadata) {
-    VectorObjectMetadata vectorMetadata = findVectorMetadata(key, indexMetadata);
+    VectorObjectMetadata vectorMetadata = indexMetadata.getVectorObject(key);
     if (vectorMetadata == null) {
-      throw new LocalS3VectorException(LocalS3VectorErrorType.NOT_FOUND, "Vector not found: " + key);
+      return;
     }
-
-    deleteVectorFromStorage(vectorMetadata);
-    removeVectorFromIndex(key, indexMetadata);
-  }
-
-  private VectorObjectMetadata findVectorMetadata(String key, VectorIndexMetadata indexMetadata) {
-    return indexMetadata.getVectorObject(key);
-  }
-
-  private void deleteVectorFromStorage(VectorObjectMetadata vectorMetadata) {
-    Long storageId = vectorMetadata.getStorageId();
-    if (storageId != null) {
-      boolean deletedFromStorage = vectorStorage().deleteVectorData(storageId);
-      if (!deletedFromStorage) {
-        // Continue with metadata cleanup even if storage deletion fails
-      }
+    // Data that is already gone is what the deletion wants anyway.
+    if (vectorMetadata.getStorageId() != null) {
+      vectorStorage().deleteVectorData(vectorMetadata.getStorageId());
     }
-  }
-
-  private void removeVectorFromIndex(String key, VectorIndexMetadata indexMetadata) {
     indexMetadata.removeVectorObject(key);
   }
 
-  private DeleteVectorsResponse buildResponse(List<String> deletedVectorKeys, List<String> errorVectorKeys) {
-    return new DeleteVectorsResponse(
-        deletedVectorKeys.isEmpty() ? null : deletedVectorKeys,
-        errorVectorKeys.isEmpty() ? null : errorVectorKeys);
-  }
 }

@@ -4,6 +4,7 @@ import com.robothy.s3.core.converters.deserializer.UploadPartMetadataMapConverte
 import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.s3.datatypes.enums.ChecksumType;
 
+import java.util.Comparator;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
@@ -29,6 +30,30 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 @Builder
 @AllArgsConstructor
 public class UploadMetadata {
+
+  /**
+   * Orders upload IDs oldest first. The IDs are generated like version IDs, so they are compared as numbers like
+   * {@linkplain ObjectMetadata#VERSION_ID_COMPARATOR}: compared as text, the IDs created from 2029-09, which have one
+   * digit more, would come before the older ones.
+   */
+  public static final Comparator<String> UPLOAD_ID_ORDER = ObjectMetadata.VERSION_ID_COMPARATOR.reversed();
+
+  /**
+   * @return an empty map of the uploads of an object key, ordered by {@linkplain #UPLOAD_ID_ORDER}.
+   */
+  public static NavigableMap<String, UploadMetadata> newUploadsOfKey() {
+    return new ConcurrentSkipListMap<>(UPLOAD_ID_ORDER);
+  }
+
+  /**
+   * @param uploads the uploads of an object key by upload ID.
+   * @return a map of them ordered by {@linkplain #UPLOAD_ID_ORDER}.
+   */
+  public static NavigableMap<String, UploadMetadata> newUploadsOfKey(Map<String, UploadMetadata> uploads) {
+    NavigableMap<String, UploadMetadata> result = newUploadsOfKey();
+    result.putAll(uploads);
+    return result;
+  }
 
   private long createDate;
 

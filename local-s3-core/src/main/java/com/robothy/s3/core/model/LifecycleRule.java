@@ -7,10 +7,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -45,14 +45,10 @@ public record LifecycleRule(String id, boolean enabled, Filter filter, Integer e
 
   // Every GET, HEAD and PUT of a bucket with a configuration reads its rules for x-amz-expiration, so they are parsed
   // once per document rather than once per request. The rules are immutable, so buckets with the same document share
-  // them; access order keeps the documents in use.
-  private static final Map<String, List<LifecycleRule>> PARSED = Collections.synchronizedMap(
-      new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, List<LifecycleRule>> eldest) {
-          return size() > CACHED_CONFIGURATIONS;
-        }
-      });
+  // them. A ConcurrentHashMap keeps those reads lock-free; an access-ordered LinkedHashMap would need one lock for
+  // every bucket. Parsing twice in a race yields equal rules, and the bound is kept by clearing: more documents than
+  // that in use at once costs a parse per miss, as an LRU of that size would.
+  private static final Map<String, List<LifecycleRule>> PARSED = new ConcurrentHashMap<>();
 
   /**
    * The objects that a rule applies to: those whose key starts with the prefix, that have all the tags, and whose size
@@ -146,6 +142,9 @@ public record LifecycleRule(String id, boolean enabled, Filter filter, Integer e
     } catch (IllegalArgumentException e) {
       log.warn("Ignored a stored lifecycle configuration that can't be read; put a valid one or delete it.", e);
       rules = List.of();
+    }
+    if (PARSED.size() >= CACHED_CONFIGURATIONS) {
+      PARSED.clear();
     }
     PARSED.put(configuration, rules);
     return rules;

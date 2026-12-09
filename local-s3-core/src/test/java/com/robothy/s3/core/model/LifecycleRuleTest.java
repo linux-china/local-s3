@@ -3,11 +3,16 @@ package com.robothy.s3.core.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 
 class LifecycleRuleTest {
@@ -70,6 +75,46 @@ class LifecycleRuleTest {
     assertEquals(Instant.parse("2014-01-19T00:00:00Z").toEpochMilli(), LifecycleRule.dueAt(created, 3));
     long midnight = Instant.parse("2014-01-15T00:00:00Z").toEpochMilli();
     assertEquals(Instant.parse("2014-01-16T00:00:00Z").toEpochMilli(), LifecycleRule.dueAt(midnight, 1));
+  }
+
+  @Test
+  void parsesADocumentOnceAndKeepsBoundedWhenManyAreInUse() {
+    String configuration = expiringAfter(7);
+    List<LifecycleRule> rules = LifecycleRule.rulesOf(configuration);
+    assertSame(rules, LifecycleRule.rulesOf(configuration));
+    assertEquals(7, rules.get(0).expirationDays());
+
+    for (int days = 1; days <= 600; days++) {
+      assertEquals(days, LifecycleRule.rulesOf(expiringAfter(days)).get(0).expirationDays());
+    }
+    assertEquals(7, LifecycleRule.rulesOf(configuration).get(0).expirationDays());
+  }
+
+  @Test
+  void readsRulesFromManyThreads() throws Exception {
+    ExecutorService executor = Executors.newFixedThreadPool(8);
+    try {
+      List<Future<?>> futures = new ArrayList<>();
+      for (int t = 0; t < 8; t++) {
+        int offset = t;
+        futures.add(executor.submit(() -> {
+          for (int i = 0; i < 2000; i++) {
+            int days = 1 + (i + offset) % 400;
+            assertEquals(days, LifecycleRule.rulesOf(expiringAfter(days)).get(0).expirationDays());
+          }
+        }));
+      }
+      for (Future<?> future : futures) {
+        future.get();
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private static String expiringAfter(int days) {
+    return "<LifecycleConfiguration><Rule><ID>r</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>"
+        + "<Expiration><Days>" + days + "</Days></Expiration></Rule></LifecycleConfiguration>";
   }
 
 }

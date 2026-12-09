@@ -131,6 +131,55 @@ class BucketMetadataTest {
   }
 
   @Test
+  void undoRestoresTheVersionsThatTheRecordedChangeTouched() {
+    BucketMetadata bucket = new BucketMetadata();
+    bucket.setBucketName("bucket");
+    VersionedObjectMetadata first = version("e1");
+    VersionedObjectMetadata second = version("e2");
+    ObjectMetadata object = new ObjectMetadata("1", first);
+    object.putVersionedObjectMetadata("2", second);
+    object.setVirtualVersion("2");
+    bucket.putObjectMetadata("key", object);
+
+    BucketMetadata.Undo undo = bucket.recordUndo();
+    BucketChangeScope.change(this, "bucket", () -> {
+      ObjectMetadata changing = bucket.getObjectMetadata("key").orElseThrow();
+      changing.markVersionChanged("2");
+      second.setTagging(new String[][] {{"k", "v"}});
+      changing.removeVersionedObjectMetadata("1");
+      changing.putVersionedObjectMetadata("3", version("e3"));
+      changing.setVirtualVersion("3");
+      return null;
+    });
+    undo.undo();
+
+    ObjectMetadata restored = bucket.getObjectMetadataRef("key").orElseThrow().get();
+    assertSame(object, restored);
+    assertEquals(List.of("2", "1"), List.copyOf(restored.getVersionedObjectMap().keySet()));
+    assertSame(first, restored.getVersionedObjectMetadata("1").orElseThrow());
+    assertTrue(restored.getVersionedObjectMetadata("2").orElseThrow().getTagging().isEmpty());
+    assertEquals("e2", restored.getVersionedObjectMetadata("2").orElseThrow().getEtag());
+    assertEquals("2", restored.getVirtualVersion().orElseThrow());
+
+    BucketMetadata.Undo kept = bucket.recordUndo();
+    BucketChangeScope.change(this, "bucket", () -> {
+      bucket.getObjectMetadata("key").orElseThrow().putVersionedObjectMetadata("4", version("e4"));
+      return null;
+    });
+    kept.forget();
+    restored.putVersionedObjectMetadata("5", version("e5"));
+    bucket.recordUndo().undo();
+    assertEquals(List.of("5", "4", "2", "1"), List.copyOf(restored.getVersionedObjectMap().keySet()),
+        "A forgotten recording stops recording the versions it touched.");
+  }
+
+  private static VersionedObjectMetadata version(String etag) {
+    VersionedObjectMetadata version = new VersionedObjectMetadata();
+    version.setEtag(etag);
+    return version;
+  }
+
+  @Test
   void onlyTheThreadThatRecordsAChangeIsRecorded() throws Exception {
     BucketMetadata bucket = new BucketMetadata();
     bucket.setBucketName("bucket");
@@ -141,4 +190,24 @@ class BucketMetadataTest {
     undo.undo();
     assertTrue(bucket.getObjectMetadataRef("other").isPresent());
   }
+
+  @Test
+  void ordersTheUploadsOfAKeyByAgeAfterAnUndoAndAJsonRoundTrip() {
+    List<String> byAge = List.of("999999999999999999", "1000000000000000000");
+    BucketMetadata bucket = new BucketMetadata();
+    bucket.setBucketName("bucket");
+    NavigableMap<String, UploadMetadata> uploads = UploadMetadata.newUploadsOfKey();
+    byAge.forEach(id -> uploads.put(id, new UploadMetadata()));
+    bucket.getUploads().put("big.bin", uploads);
+
+    BucketMetadata.Undo undo = bucket.recordUndo();
+    bucket.markUploadsChanged("big.bin");
+    bucket.getUploads().get("big.bin").clear();
+    undo.undo();
+    assertEquals(byAge, List.copyOf(bucket.getUploads().get("big.bin").keySet()));
+
+    BucketMetadata read = JsonUtils.fromJson(JsonUtils.toJson(bucket), BucketMetadata.class);
+    assertEquals(byAge, List.copyOf(read.getUploads().get("big.bin").keySet()));
+  }
+
 }

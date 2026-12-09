@@ -93,6 +93,11 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
 + A request body is limited to 5 GiB by default (`netty(netty -> netty.maxRequestBodySize(...))`), and its header
   section to 16 KiB (`maxRequestHeaderSize`). A body whose declared `Content-Length` is already too large is rejected with
   `EntityTooLarge` before `100 Continue` is sent, so the client never uploads it.
++ The limit applies to the **decoded content of an `aws-chunked` body**, i.e. its `x-amz-decoded-content-length`, not
+  to the bytes on the wire, which also carry the chunk sizes, chunk signatures and trailer: an AWS SDK uploading over
+  plain HTTP sends `aws-chunked` bodies, and may upload an object exactly as large as the limit. The encoded body may
+  exceed the decoded length by 1/32 plus 64 KiB, which chunks of at least 8 KiB, the minimum of Amazon S3, stay
+  within. An `aws-chunked` body without `x-amz-decoded-content-length` is limited by its encoded length.
 + A single `PutObject` or `UploadPart` may send up to 5 GiB, like Amazon S3 allows. A body larger than 2 GiB is kept
   in its temporary file and read from there, since no memory-mapped buffer holds it; a browser form upload
   (`POST Object`) larger than 2 GiB is rejected with `EntityTooLarge`.
@@ -358,6 +363,8 @@ larger, e.g. a `PutObjectTagging` or a `ListObjectsV2`, and the payloads of an `
 + `DeleteObjectAnnotation` answers `204` whether or not the version has the annotation. A version that
   [Object Lock](#object-lock) protects keeps its annotations: a governance mode retention is bypassed with
   `x-amz-bypass-governance-retention: true`, and a compliance mode retention or a legal hold answers `403 AccessDenied`.
+  A put isn't held back by Object Lock, as in Amazon S3, whose `PutObjectAnnotation` has no header to bypass it: it
+  adds annotations to a protected version and replaces those of the same name.
 + The annotations follow their version. A new version starts without any, so an overwrite in a bucket whose
   versioning was never enabled drops them, and so does an append; a delete marker leaves those of the versions
   underneath, and deleting a version by its ID deletes its annotations with it. `RenameObject` keeps them.
@@ -412,6 +419,7 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   marker beyond the last part an empty list, like Amazon S3.
 + `ListMultipartUploads` answers at most 1000 uploads: a larger `max-uploads` is capped, and answered as 1000 in
   `MaxUploads`, rather than rejected, like Amazon S3; one that isn't a non-negative integer answers `400 InvalidArgument`.
+  It lists the uploads of a key in the order they were created, oldest first, like Amazon S3.
 
 ## Reading a part of an upload
 

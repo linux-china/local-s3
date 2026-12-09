@@ -17,12 +17,17 @@ import org.jspecify.annotations.Nullable;
  *     that was never committed to.
  * @param version the number of the metadata file, which names the next one; it starts at {@code 0} and a commit
  *     increments it, like the {@code <version>-<uuid>.metadata.json} of a Hive or JDBC catalog.
+ * @param location the {@code location} of the metadata file, without a trailing {@code /}; {@code null} if it names
+ *     none, or for a record stored before the catalog kept it, whose metadata file then has to be read for it.
  */
 public record IcebergTableRecord(List<String> namespace, String name, boolean view, String metadataLocation,
-                                 @Nullable String previousMetadataLocation, int version) {
+                                 @Nullable String previousMetadataLocation, int version, @Nullable String location) {
 
   public IcebergTableRecord {
     namespace = List.copyOf(namespace);
+    // Kept next to the pointer so that a purge can tell which tables live under a location without reading the
+    // metadata file of every table of the catalog.
+    location = location == null || location.isBlank() ? null : IcebergJson.stripTrailingSlash(location);
   }
 
   /**
@@ -48,10 +53,12 @@ public record IcebergTableRecord(List<String> namespace, String name, boolean vi
    * and one version further on.
    *
    * @param newMetadataLocation the location of the new metadata file.
+   * @param newLocation the {@code location} of the new metadata file; {@code null} if it names none.
    * @return a new record.
    */
-  public IcebergTableRecord committed(String newMetadataLocation) {
-    return new IcebergTableRecord(namespace, name, view, newMetadataLocation, metadataLocation, version + 1);
+  public IcebergTableRecord committed(String newMetadataLocation, @Nullable String newLocation) {
+    return new IcebergTableRecord(namespace, name, view, newMetadataLocation, metadataLocation, version + 1,
+        newLocation);
   }
 
   /**
@@ -62,7 +69,7 @@ public record IcebergTableRecord(List<String> namespace, String name, boolean vi
    */
   public IcebergTableRecord renamedTo(IcebergIdentifier identifier) {
     return new IcebergTableRecord(identifier.namespace(), identifier.name(), view, metadataLocation,
-        previousMetadataLocation, version);
+        previousMetadataLocation, version, location);
   }
 
 }

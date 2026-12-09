@@ -311,4 +311,25 @@ class ListMultipartUploadsServiceTest {
     return uploads;
   }
 
+
+  /**
+   * Upload IDs gain a digit in 2029-09; the uploads of a key are still listed, and paged, oldest first.
+   */
+  @Test
+  void listsTheUploadsOfAKeyOldestFirst() {
+    NavigableMap<String, NavigableMap<String, UploadMetadata>> uploads = new TreeMap<>();
+    NavigableMap<String, UploadMetadata> uploadsOfKey = UploadMetadata.newUploadsOfKey();
+    uploadsOfKey.put("1000000000000000000", new UploadMetadata());
+    uploadsOfKey.put("999999999999999999", new UploadMetadata());
+    uploads.put("key1", uploadsOfKey);
+
+    ListMultipartUploadsAns all = ListMultipartUploadsService.listMultipartUploads(uploads, null, null, 10, null, null);
+    assertEquals(List.of("999999999999999999", "1000000000000000000"),
+        all.getUploads().stream().map(UploadItem::getUploadId).toList());
+
+    ListMultipartUploadsAns rest = ListMultipartUploadsService.listMultipartUploads(uploads, null, "key1", 10, null,
+        "999999999999999999");
+    assertEquals(List.of("1000000000000000000"), rest.getUploads().stream().map(UploadItem::getUploadId).toList());
+  }
+
 }

@@ -2,9 +2,12 @@ package com.robothy.s3.core.model.internal;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.robothy.s3.core.converters.deserializer.VersionedObjectMetadataMapConverter;
+import com.robothy.s3.core.util.JsonUtils;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
@@ -27,7 +30,8 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  * rather than every version of the key: a key that is overwritten over and over in a versioned bucket would otherwise
  * cost a write of its whole history each time. The versions are changed through {@linkplain
  * #putVersionedObjectMetadata} and {@linkplain #removeVersionedObjectMetadata}, which record the change; a caller that
- * changes a version in place, e.g. sets its tagging, records it with {@linkplain #markVersionChanged}.
+ * changes a version in place, e.g. sets its tagging, records it with {@linkplain #markVersionChanged} before it changes
+ * it, so that a change of the bucket that is undone can restore the version as it was.
  */
 @Getter
 @Setter
@@ -101,6 +105,18 @@ public class ObjectMetadata {
   @Setter(AccessLevel.NONE)
   private transient volatile boolean allVersionsChanged = true;
 
+  /**
+   * The versions as they were before the recorded change of the bucket first changed them, by version ID, with a
+   * {@code null} value for a version that didn't exist; {@code null} unless a change is recorded, see
+   * {@linkplain BucketMetadata#recordUndo()}. Only the versions that the change touches are kept, rather than a copy
+   * of the whole key: a key that is written over and over in a versioned bucket would otherwise cost a copy of its
+   * whole history on each write.
+   */
+  @JsonIgnore
+  @Getter(AccessLevel.NONE)
+  @Setter(AccessLevel.NONE)
+  private transient Map<String, VersionedObjectMetadata> versionsBefore;
+
 
   /**
    * Construct an {@linkplain ObjectMetadata} instance. A new {@linkplain ObjectMetadata} instance must
@@ -139,6 +155,7 @@ public class ObjectMetadata {
    * @param versionedObjectMetadata versioned object metadata instance.
    */
   public void putVersionedObjectMetadata(String versionId, VersionedObjectMetadata versionedObjectMetadata) {
+    recordVersionBefore(versionId, false);
     this.versionedObjectMap.put(versionId, versionedObjectMetadata);
     changedVersionIds.add(versionId);
   }
@@ -150,6 +167,7 @@ public class ObjectMetadata {
    * @return the removed version; {@code null} if the object holds no such version.
    */
   public VersionedObjectMetadata removeVersionedObjectMetadata(String versionId) {
+    recordVersionBefore(versionId, false);
     VersionedObjectMetadata removed = versionedObjectMap.remove(versionId);
     changedVersionIds.add(versionId);
     return removed;
@@ -166,12 +184,54 @@ public class ObjectMetadata {
   }
 
   /**
-   * Record that a version was changed in place, e.g. its tagging was set, so that a metadata store writes it.
+   * Record that a version is about to be changed in place, e.g. its tagging set, so that a metadata store writes it.
+   * Call it before changing the version, so that a recorded change of the bucket can restore it.
    *
    * @param versionId version ID.
    */
   public void markVersionChanged(String versionId) {
+    recordVersionBefore(versionId, true);
     changedVersionIds.add(versionId);
+  }
+
+  /**
+   * Start keeping the versions that are changed from here on as they were, see {@linkplain #versionsBefore}.
+   */
+  void startRecordingVersions() {
+    versionsBefore = new HashMap<>();
+  }
+
+  /**
+   * Stop keeping the versions as they were.
+   *
+   * @param restore whether to restore the versions that were changed since {@linkplain #startRecordingVersions()}.
+   */
+  void stopRecordingVersions(boolean restore) {
+    Map<String, VersionedObjectMetadata> before = versionsBefore;
+    versionsBefore = null;
+    if (!restore || before == null) {
+      return;
+    }
+    before.forEach((versionId, version) -> {
+      if (version == null) {
+        versionedObjectMap.remove(versionId);
+      } else {
+        versionedObjectMap.put(versionId, version);
+      }
+      changedVersionIds.add(versionId);
+    });
+  }
+
+  private void recordVersionBefore(String versionId, boolean changedInPlace) {
+    Map<String, VersionedObjectMetadata> before = versionsBefore;
+    if (before == null || before.containsKey(versionId)) {
+      return;
+    }
+    VersionedObjectMetadata version = versionedObjectMap.get(versionId);
+    // A version that is put or removed is replaced as a whole, so the instance itself is what it was; one that is
+    // changed in place is copied, which costs that one version only.
+    before.put(versionId, version == null || !changedInPlace ? version
+        : JsonUtils.fromTokens(JsonUtils.toTokens(version), VersionedObjectMetadata.class));
   }
 
   /**

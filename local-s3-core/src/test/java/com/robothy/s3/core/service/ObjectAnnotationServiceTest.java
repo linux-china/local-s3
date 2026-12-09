@@ -233,6 +233,9 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
 
     assertEquals(S3ErrorCode.AccessDenied, rejection(() -> objects.deleteObjectAnnotation(BUCKET, "k", version, "n",
         null, false)));
+    // A put isn't held back, like in Amazon S3: it replaces the annotation of the same name.
+    objects.putObjectAnnotation(BUCKET, "k", annotation("n", "replaced"));
+    assertEquals("replaced", payload(objects.getObjectAnnotation(BUCKET, "k", version, "n")));
     objects.deleteObjectAnnotation(BUCKET, "k", version, "n", null, true);
     assertTrue(objects.listObjectAnnotations(BUCKET, "k", ListObjectAnnotationsOptions.builder().build())
         .getAnnotations().isEmpty());

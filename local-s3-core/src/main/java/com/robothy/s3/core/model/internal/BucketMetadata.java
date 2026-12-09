@@ -9,7 +9,6 @@ import com.robothy.s3.core.model.BucketObjectLockConfiguration;
 import com.robothy.s3.core.model.IdentifiedBucketConfiguration;
 import com.robothy.s3.core.model.StoredBucketConfiguration;
 import com.robothy.s3.core.util.BucketEncryptionConfigurations;
-import com.robothy.s3.core.util.JsonUtils;
 import com.robothy.s3.core.util.ObjectKeys;
 import com.robothy.s3.datatypes.AccessControlPolicy;
 import com.robothy.s3.datatypes.CORSConfiguration;
@@ -20,11 +19,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentSkipListMap;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
@@ -555,10 +554,16 @@ public class BucketMetadata {
     private final Thread owner = Thread.currentThread();
 
     /**
-     * A copy of the metadata of each key as it was, {@code null} for a key that held no object. A copy rather than the
-     * instance, since the services change the metadata they are handed in place.
+     * The metadata of each key as it was, {@code null} for a key that held no object. The instance itself, whose
+     * versions it restores as they were, see {@linkplain ObjectMetadata#startRecordingVersions()}: the services change
+     * the metadata they are handed in place.
      */
     private final Map<String, ObjectMetadata> objects = new HashMap<>();
+
+    /**
+     * The virtual version of each recorded key as it was.
+     */
+    private final Map<String, String> virtualVersions = new HashMap<>();
 
     /**
      * The uploads of each key as they were, by upload ID; {@code null} for a key that had none.
@@ -587,8 +592,12 @@ public class BucketMetadata {
         return;
       }
       ObjectMetadataRef ref = objectMap.get(key);
-      objects.put(key, ref == null ? null
-          : JsonUtils.fromTokens(JsonUtils.toTokens(ref.get()), ObjectMetadata.class));
+      ObjectMetadata before = ref == null ? null : ref.get();
+      objects.put(key, before);
+      if (before != null) {
+        virtualVersions.put(key, before.getVirtualVersion().orElse(null));
+        before.startRecordingVersions();
+      }
     }
 
     private void recordUploads(String key) {
@@ -611,6 +620,8 @@ public class BucketMetadata {
         if (before == null) {
           objectMap.remove(key);
         } else {
+          before.stopRecordingVersions(true);
+          before.setVirtualVersion(virtualVersions.get(key));
           objectMap.put(key, ObjectMetadataRef.of(before));
         }
         changedObjectKeys.add(key);
@@ -623,7 +634,7 @@ public class BucketMetadata {
         if (before == null) {
           uploads.remove(key);
         } else {
-          uploads.put(key, new ConcurrentSkipListMap<>(before));
+          uploads.put(key, UploadMetadata.newUploadsOfKey(before));
         }
         changedUploadKeys.add(key);
       });
@@ -635,6 +646,8 @@ public class BucketMetadata {
      */
     public void forget() {
       end();
+      objects.values().stream().filter(Objects::nonNull)
+          .forEach(before -> before.stopRecordingVersions(false));
     }
 
     private void end() {

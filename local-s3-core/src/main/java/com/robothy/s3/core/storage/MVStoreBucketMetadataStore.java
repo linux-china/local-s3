@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import com.robothy.s3.core.util.Strings;
@@ -127,7 +126,7 @@ public class MVStoreBucketMetadataStore implements MetadataStore<BucketMetadata>
   /**
    * Reads the uploads of an object key, which Jackson can't infer from a nested generic type.
    */
-  private static final tools.jackson.core.type.TypeReference<ConcurrentSkipListMap<String, UploadMetadata>>
+  private static final tools.jackson.core.type.TypeReference<Map<String, UploadMetadata>>
       UPLOADS_OF_KEY = new tools.jackson.core.type.TypeReference<>() {
       };
 
@@ -638,7 +637,7 @@ public class MVStoreBucketMetadataStore implements MetadataStore<BucketMetadata>
 
   private static NavigableMap<String, UploadMetadata> readUploads(String json) {
     try {
-      return ATTRIBUTES_MAPPER.readValue(json, UPLOADS_OF_KEY);
+      return UploadMetadata.newUploadsOfKey(ATTRIBUTES_MAPPER.readValue(json, UPLOADS_OF_KEY));
     } catch (JacksonException e) {
       throw new UncheckedIOException("Failed to read the multipart uploads of an object from JSON.",
           new IOException(e.getMessage(), e));

@@ -114,10 +114,10 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable, Stor
     NavigableMap<String, ObjectAnnotation> annotations = Objects.isNull(current) ? new TreeMap<>()
         : new TreeMap<>(current);
     ObjectAnnotation replaced = annotations.put(name, annotation);
+    objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
     version.setAnnotations(annotations);
     // Deleted once the change is persisted, see TransactionalStorage.
     deletePayload(replaced);
-    objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
 
     String returnedVersion = VersionedObjectUtils.resolveReturnedVersion(bucketMetadata, objectMetadata, versionId);
     publishChange(versionChange(S3ChangeType.OBJECT_ANNOTATION_PUT, "PutObjectAnnotation", bucketName, key,
@@ -217,8 +217,8 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable, Stor
       ObjectLockAssertions.assertVersionIsDeletable(version, System.currentTimeMillis(), bypassGovernanceRetention);
       NavigableMap<String, ObjectAnnotation> annotations = new TreeMap<>(current);
       deletePayload(annotations.remove(name));
-      version.setAnnotations(annotations.isEmpty() ? null : annotations);
       objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
+      version.setAnnotations(annotations.isEmpty() ? null : annotations);
       publishChange(versionChange(S3ChangeType.OBJECT_ANNOTATION_DELETED, "DeleteObjectAnnotation", bucketName, key,
           returnedVersion, version));
       return returnedVersion;
