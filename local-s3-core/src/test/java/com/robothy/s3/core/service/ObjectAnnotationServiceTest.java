@@ -11,6 +11,7 @@ import com.robothy.s3.core.exception.LocalS3Exception;
 import com.robothy.s3.core.exception.MethodNotAllowedException;
 import com.robothy.s3.core.exception.ObjectNotExistException;
 import com.robothy.s3.core.exception.S3ErrorCode;
+import com.robothy.s3.core.exception.TotalSizeExceedException;
 import com.robothy.s3.core.model.ObjectLockMode;
 import com.robothy.s3.core.model.answers.ListObjectAnnotationsAns;
 import com.robothy.s3.core.model.answers.ObjectAnnotationAns;
@@ -63,7 +64,7 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
     assertEquals("s3:ObjectAnnotation:Put", changes.getFirst().s3EventName());
 
     ObjectAnnotationAns get = objects.getObjectAnnotation(BUCKET, "k", null, "名前_1.v-2");
-    assertEquals("{\"a\":1}", get.getAnnotation().getPayload());
+    assertEquals("{\"a\":1}", payload(get));
     assertEquals(put.getAnnotation().getEtag(), get.getAnnotation().getEtag());
     LocalS3Exception missing = assertThrows(LocalS3Exception.class,
         () -> objects.getObjectAnnotation(BUCKET, "k", null, "other"));
@@ -180,14 +181,14 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
     String v2 = put(objects, "k", "two").getVersionId();
     assertTrue(objects.listObjectAnnotations(BUCKET, "k", ListObjectAnnotationsOptions.builder().build())
         .getAnnotations().isEmpty());
-    assertEquals("v", objects.getObjectAnnotation(BUCKET, "k", v1, "n").getAnnotation().getPayload());
+    assertEquals("v", payload(objects.getObjectAnnotation(BUCKET, "k", v1, "n")));
 
     String marker = objects.deleteObject(BUCKET, "k").getVersionId();
     assertThrows(ObjectNotExistException.class, () -> objects.getObjectAnnotation(BUCKET, "k", null, "n"));
     assertThrows(MethodNotAllowedException.class,
         () -> objects.putObjectAnnotation(BUCKET, "k", PutObjectAnnotationOptions.builder().versionId(marker)
             .name("n").payload("v".getBytes(StandardCharsets.UTF_8)).build()));
-    assertEquals("v", objects.getObjectAnnotation(BUCKET, "k", v1, "n").getAnnotation().getPayload());
+    assertEquals("v", payload(objects.getObjectAnnotation(BUCKET, "k", v1, "n")));
     assertEquals(v2, objects.listObjectAnnotations(BUCKET, "k", ListObjectAnnotationsOptions.builder()
         .versionId(v2).build()).getVersionId());
   }
@@ -201,10 +202,10 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
     objects.putObjectAnnotation(BUCKET, "src", annotation("n", "v"));
 
     objects.copyObject(BUCKET, "copy", CopyObjectOptions.builder().sourceBucket(BUCKET).sourceKey("src").build());
-    assertEquals("v", objects.getObjectAnnotation(BUCKET, "copy", null, "n").getAnnotation().getPayload());
+    assertEquals("v", payload(objects.getObjectAnnotation(BUCKET, "copy", null, "n")));
     // The copy has annotations of its own.
     objects.putObjectAnnotation(BUCKET, "copy", annotation("n", "changed"));
-    assertEquals("v", objects.getObjectAnnotation(BUCKET, "src", null, "n").getAnnotation().getPayload());
+    assertEquals("v", payload(objects.getObjectAnnotation(BUCKET, "src", null, "n")));
 
     objects.copyObject(BUCKET, "excluded", CopyObjectOptions.builder().sourceBucket(BUCKET).sourceKey("src")
         .annotationDirective(CopyObjectOptions.AnnotationDirective.EXCLUDE).build());
@@ -250,10 +251,82 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
 
     ObjectService restarted = LocalS3Manager.createFileSystemS3Manager(dataPath).objectService();
     ObjectAnnotationAns get = restarted.getObjectAnnotation(BUCKET, "k", null, "n");
-    assertEquals("持久化", get.getAnnotation().getPayload());
+    assertEquals("持久化", payload(get));
     assertEquals(9, get.getAnnotation().getSize());
     assertEquals(List.of("n"), names(restarted.listObjectAnnotations(BUCKET, "k",
         ListObjectAnnotationsOptions.builder().build())));
+  }
+
+  /**
+   * The payloads are stored content: they count against the budget of an {@code IN_MEMORY} service, and are freed when
+   * the annotation is replaced or deleted, or its version is overwritten or deleted.
+   */
+  @Test
+  void payloadsAreStoredContentWithinTheBudget() {
+    LocalS3Manager manager = LocalS3Manager.createInMemoryS3Manager(null, false, 3000);
+    ObjectService objects = manager.objectService();
+    manager.bucketService().createBucket(BUCKET);
+    put(objects, "k", "content");
+    String kib = "x".repeat(1024);
+    objects.putObjectAnnotation(BUCKET, "k", annotation("a", kib));
+    objects.putObjectAnnotation(BUCKET, "k", annotation("b", kib));
+    assertThrows(TotalSizeExceedException.class, () -> objects.putObjectAnnotation(BUCKET, "k", annotation("c", kib)));
+    assertEquals(List.of("a", "b"), names(objects.listObjectAnnotations(BUCKET, "k",
+        ListObjectAnnotationsOptions.builder().build())));
+
+    // A replaced or deleted payload is freed, so the budget takes another one.
+    objects.putObjectAnnotation(BUCKET, "k", annotation("b", "small"));
+    objects.putObjectAnnotation(BUCKET, "k", annotation("c", kib));
+    objects.deleteObjectAnnotation(BUCKET, "k", null, "a", null, false);
+    objects.putObjectAnnotation(BUCKET, "k", annotation("d", kib));
+    assertEquals(kib, payload(objects.getObjectAnnotation(BUCKET, "k", null, "d")));
+
+    // So is the payload of an overwritten version, and a copy needs room for payloads of its own.
+    put(objects, "k", "overwritten");
+    objects.putObjectAnnotation(BUCKET, "k", annotation("a", kib));
+    objects.putObjectAnnotation(BUCKET, "k", annotation("b", kib));
+    assertThrows(TotalSizeExceedException.class, () -> objects.copyObject(BUCKET, "copy",
+        CopyObjectOptions.builder().sourceBucket(BUCKET).sourceKey("k").build()));
+    objects.deleteObject(BUCKET, "k");
+    put(objects, "k", "content");
+    objects.putObjectAnnotation(BUCKET, "k", annotation("a", kib));
+    objects.copyObject(BUCKET, "copy", CopyObjectOptions.builder().sourceBucket(BUCKET).sourceKey("k").build());
+    objects.deleteObject(BUCKET, "k");
+    assertEquals(kib, payload(objects.getObjectAnnotation(BUCKET, "copy", null, "a")));
+  }
+
+  @Test
+  void aRejectedPutLeavesNoPayloadBehind() throws Exception {
+    Path dataPath = Files.createTempDirectory("annotations");
+    dataPath.toFile().deleteOnExit();
+    LocalS3Manager manager = LocalS3Manager.createFileSystemS3Manager(dataPath);
+    manager.bucketService().createBucket(BUCKET);
+    put(manager.objectService(), "k", "content");
+    long files = contentFiles(dataPath);
+
+    assertEquals(S3ErrorCode.PreconditionFailed, rejection(() -> manager.objectService().putObjectAnnotation(BUCKET,
+        "k", PutObjectAnnotationOptions.builder().name("n").payload("v".getBytes(StandardCharsets.UTF_8))
+            .objectIfMatch("\"other\"").build())));
+    assertEquals(files, contentFiles(dataPath));
+
+    manager.objectService().putObjectAnnotation(BUCKET, "k", annotation("n", "v"));
+    assertEquals(files + 1, contentFiles(dataPath));
+    manager.objectService().putObjectAnnotation(BUCKET, "k", annotation("n", "replaced"));
+    assertEquals(files + 1, contentFiles(dataPath));
+    manager.objectService().deleteObject(BUCKET, "k");
+    assertEquals(files - 1, contentFiles(dataPath));
+  }
+
+  private static long contentFiles(Path dataPath) throws Exception {
+    try (var files = Files.walk(dataPath.resolve(".storage"))) {
+      return files.filter(Files::isRegularFile)
+          .filter(file -> !file.getFileName().toString().startsWith("."))
+          .count();
+    }
+  }
+
+  private static String payload(ObjectAnnotationAns ans) {
+    return new String(ans.getPayload(), StandardCharsets.UTF_8);
   }
 
   private static S3ErrorCode rejection(org.junit.jupiter.api.function.Executable request) {

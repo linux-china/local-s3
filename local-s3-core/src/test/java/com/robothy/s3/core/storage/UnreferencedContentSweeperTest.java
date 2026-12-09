@@ -1,6 +1,7 @@
 package com.robothy.s3.core.storage;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -29,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.h2.mvstore.MVMap;
+import org.h2.mvstore.MVStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -112,6 +114,39 @@ class UnreferencedContentSweeperTest {
         }
       }
     });
+  }
+
+  /**
+   * The sweep releases the version it read while a commit may hold the lock of the store; the version must be dropped
+   * all the same, or closing the store, with nothing changed since, fails the assertion that no old version is kept.
+   */
+  @Test
+  void dropsTheVersionOfTheSnapshotWhenItIsReleasedWhileTheStoreIsLocked(@TempDir Path dataPath) throws Exception {
+    MVStore store = new MVStore.Builder().fileName(dataPath.resolve("metadata.db").toString()).autoCommitDisabled()
+        .open();
+    try {
+      MVMap<String, String> map = store.openMap("map");
+      map.put("key", "1");
+      store.commit();
+      MVStore.TxCounter usage = store.registerVersionUsage();
+      // The version that the usage holds is no longer the current one.
+      map.put("key", "2");
+      store.commit();
+
+      Thread release = new Thread(() -> UnreferencedContentSweeper.releaseVersionUsage(store, usage));
+      // Holds the lock of the store, as a commit would, while the usage is released.
+      store.executeFilestoreOperation(() -> {
+        release.start();
+        try {
+          release.join(Duration.ofMillis(200));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      release.join();
+    } finally {
+      assertDoesNotThrow(() -> store.close());
+    }
   }
 
   @Test

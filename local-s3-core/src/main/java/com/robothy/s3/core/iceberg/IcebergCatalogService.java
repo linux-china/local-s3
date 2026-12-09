@@ -650,9 +650,9 @@ public final class IcebergCatalogService {
       if (purgeOnlyUnderWarehouse && !isUnderWarehouse(location)) {
         log.warn("Dropped {} without purging {}: it is outside the warehouse {}, so the files there aren't the"
             + " catalog's to delete.", identifier, location, warehouse);
-      } else if (store.anyTableUnder(location)) {
-        log.warn("Dropped {} without purging {}: another table of the catalog keeps its metadata there, and deleting"
-            + " the location would take that table's files with it.", identifier, location);
+      } else if (store.anyTableUnder(location, this::tableLocationOrNull)) {
+        log.warn("Dropped {} without purging {}: another table of the catalog keeps its metadata or its data there,"
+            + " and deleting the location would take that table's files with it.", identifier, location);
       } else {
         files.purge(location);
       }
@@ -679,6 +679,17 @@ public final class IcebergCatalogService {
       locations.clear();
     }
     return locations;
+  }
+
+  @Nullable
+  private String tableLocationOrNull(IcebergTableRecord record) {
+    try {
+      String location = IcebergJson.read(files.read(record.metadataLocation())).path("location").asString(null);
+      return location == null || location.isBlank() ? null : location;
+    } catch (IcebergCatalogException _) {
+      // A table whose metadata file is gone can't be loaded either, so there is nothing of it left to protect.
+      return null;
+    }
   }
 
   private boolean isUnderWarehouse(String location) {

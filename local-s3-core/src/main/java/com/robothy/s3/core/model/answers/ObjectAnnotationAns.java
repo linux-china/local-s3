@@ -21,6 +21,11 @@ public class ObjectAnnotationAns {
   private ObjectAnnotation annotation;
 
   /**
+   * The payload that {@code GetObjectAnnotation} read; {@code null} for {@code PutObjectAnnotation}.
+   */
+  private byte[] payload;
+
+  /**
    * The {@code x-amz-server-side-encryption} that the annotation is answered with: the one of its object.
    */
   private String serverSideEncryption;

@@ -45,7 +45,7 @@ import java.util.TreeMap;
 /**
  * The annotations of object versions; see {@code docs/semantics.md#object-annotations}.
  */
-public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
+public interface ObjectAnnotationService extends LocalS3MetadataApplicable, StorageApplicable {
 
   /**
    * The most annotations that a version holds, and that a page of {@code ListObjectAnnotations} lists.
@@ -57,13 +57,14 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
   int MAX_PAYLOAD_BYTES = 1024 * 1024;
 
   /**
-   * The payload is checked, and its digests computed, before the bucket is locked.
+   * The payload is checked, its digests computed and it is stored before the bucket is locked, like the content of an
+   * object; it is deleted again if the annotation isn't added.
    */
   default ObjectAnnotationAns putObjectAnnotation(String bucketName, String key, PutObjectAnnotationOptions options) {
     String name = options.getName();
     assertNameIsValid(name);
     byte[] payload = Objects.requireNonNullElse(options.getPayload(), new byte[0]);
-    String text = decodePayload(payload);
+    assertPayloadIsValid(payload);
     String md5 = md5Hex(payload);
     Checksums.verifyContentMd5(options.getContentMd5(), md5);
     RequestChecksum requestChecksum = options.getChecksum();
@@ -76,44 +77,57 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
       Checksums.verify(requestChecksum, checksum);
     }
 
-    return changeBucket(bucketName, () -> {
-      BucketMetadata bucketMetadata = BucketAssertions.assertBucketExists(localS3Metadata(), bucketName);
-      ObjectMetadata objectMetadata = ObjectAssertions.assertObjectExists(bucketMetadata, key);
-      String versionId = options.getVersionId();
-      VersionedObjectMetadata version = annotatedVersion(bucketMetadata, objectMetadata, key, versionId);
-      if (Objects.nonNull(version.getCustomerEncryption())) {
-        throw new LocalS3RequestException(S3ErrorCode.InvalidRequest,
-            "Objects encrypted with SSE-C cannot have annotations.");
-      }
-      assertObjectIfMatch(options.getObjectIfMatch(), version);
-      NavigableMap<String, ObjectAnnotation> current = version.getAnnotations();
-      if (Objects.nonNull(current) && current.size() >= MAX_ANNOTATIONS && !current.containsKey(name)) {
-        throw new LocalS3RequestException(S3ErrorCode.AnnotationLimitExceeded);
-      }
-
-      ObjectAnnotation annotation = ObjectAnnotation.builder()
-          .payload(text)
+    Long fileId = storage().put(payload);
+    try {
+      return changeBucket(bucketName, () -> addAnnotation(bucketName, key, name, options, ObjectAnnotation.builder()
+          .fileId(fileId)
           .etag(md5)
           .lastModified(System.currentTimeMillis())
           .size(payload.length)
           .checksum(ObjectChecksum.fullObject(algorithm, Checksums.encode(checksum)))
-          .build();
-      NavigableMap<String, ObjectAnnotation> annotations = Objects.isNull(current) ? new TreeMap<>()
-          : new TreeMap<>(current);
-      annotations.put(name, annotation);
-      version.setAnnotations(annotations);
-      objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
+          .build()));
+    } catch (Throwable e) {
+      discardStoredContent(fileId, e);
+      throw e;
+    }
+  }
 
-      String returnedVersion = VersionedObjectUtils.resolveReturnedVersion(bucketMetadata, objectMetadata, versionId);
-      publishChange(versionChange(S3ChangeType.OBJECT_ANNOTATION_PUT, "PutObjectAnnotation", bucketName, key,
-          returnedVersion, version));
-      return ObjectAnnotationAns.builder()
-          .versionId(returnedVersion)
-          .name(name)
-          .annotation(annotation)
-          .serverSideEncryption(serverSideEncryption(version))
-          .build();
-    });
+  /**
+   * Add an annotation whose payload is stored; the caller holds the write lock of the bucket.
+   */
+  private ObjectAnnotationAns addAnnotation(String bucketName, String key, String name,
+                                            PutObjectAnnotationOptions options, ObjectAnnotation annotation) {
+    BucketMetadata bucketMetadata = BucketAssertions.assertBucketExists(localS3Metadata(), bucketName);
+    ObjectMetadata objectMetadata = ObjectAssertions.assertObjectExists(bucketMetadata, key);
+    String versionId = options.getVersionId();
+    VersionedObjectMetadata version = annotatedVersion(bucketMetadata, objectMetadata, key, versionId);
+    if (Objects.nonNull(version.getCustomerEncryption())) {
+      throw new LocalS3RequestException(S3ErrorCode.InvalidRequest,
+          "Objects encrypted with SSE-C cannot have annotations.");
+    }
+    assertObjectIfMatch(options.getObjectIfMatch(), version);
+    NavigableMap<String, ObjectAnnotation> current = version.getAnnotations();
+    if (Objects.nonNull(current) && current.size() >= MAX_ANNOTATIONS && !current.containsKey(name)) {
+      throw new LocalS3RequestException(S3ErrorCode.AnnotationLimitExceeded);
+    }
+
+    NavigableMap<String, ObjectAnnotation> annotations = Objects.isNull(current) ? new TreeMap<>()
+        : new TreeMap<>(current);
+    ObjectAnnotation replaced = annotations.put(name, annotation);
+    version.setAnnotations(annotations);
+    // Deleted once the change is persisted, see TransactionalStorage.
+    deletePayload(replaced);
+    objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
+
+    String returnedVersion = VersionedObjectUtils.resolveReturnedVersion(bucketMetadata, objectMetadata, versionId);
+    publishChange(versionChange(S3ChangeType.OBJECT_ANNOTATION_PUT, "PutObjectAnnotation", bucketName, key,
+        returnedVersion, version));
+    return ObjectAnnotationAns.builder()
+        .versionId(returnedVersion)
+        .name(name)
+        .annotation(annotation)
+        .serverSideEncryption(serverSideEncryption(version))
+        .build();
   }
 
   default ObjectAnnotationAns getObjectAnnotation(String bucketName, String key, String versionId, String name) {
@@ -130,6 +144,8 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
           .versionId(VersionedObjectUtils.resolveReturnedVersion(bucketMetadata, objectMetadata, versionId))
           .name(name)
           .annotation(annotation)
+          // Read under the read lock, which keeps a concurrent put or delete from deleting it; at most 1 MiB.
+          .payload(storage().getBytes(annotation.getFileId()))
           .serverSideEncryption(serverSideEncryption(version))
           .build();
     });
@@ -200,7 +216,7 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
 
       ObjectLockAssertions.assertVersionIsDeletable(version, System.currentTimeMillis(), bypassGovernanceRetention);
       NavigableMap<String, ObjectAnnotation> annotations = new TreeMap<>(current);
-      annotations.remove(name);
+      deletePayload(annotations.remove(name));
       version.setAnnotations(annotations.isEmpty() ? null : annotations);
       objectMetadata.markVersionChanged(VersionedObjectUtils.resolveVersionKey(objectMetadata, versionId));
       publishChange(versionChange(S3ChangeType.OBJECT_ANNOTATION_DELETED, "DeleteObjectAnnotation", bucketName, key,
@@ -230,7 +246,13 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
     }
   }
 
-  private static String decodePayload(byte[] payload) {
+  private void deletePayload(ObjectAnnotation annotation) {
+    if (Objects.nonNull(annotation) && Objects.nonNull(annotation.getFileId())) {
+      storage().delete(annotation.getFileId());
+    }
+  }
+
+  private static void assertPayloadIsValid(byte[] payload) {
     if (payload.length == 0) {
       throw new LocalS3RequestException(S3ErrorCode.InvalidRequest, "The annotation payload must not be empty.");
     }
@@ -239,11 +261,10 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable {
           "The annotation payload exceeds " + MAX_PAYLOAD_BYTES + " bytes.");
     }
     try {
-      return StandardCharsets.UTF_8.newDecoder()
+      StandardCharsets.UTF_8.newDecoder()
           .onMalformedInput(CodingErrorAction.REPORT)
           .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(payload))
-          .toString();
+          .decode(ByteBuffer.wrap(payload));
     } catch (CharacterCodingException _) {
       throw new LocalS3RequestException(S3ErrorCode.UnsupportedMediaType);
     }

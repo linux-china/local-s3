@@ -83,8 +83,7 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         versionedObjectMetadata.setChecksum(ObjectChecksum.fullObject(algorithm, Checksums.encode(content.checksum())));
         options.getTagging().ifPresent(versionedObjectMetadata::setTagging);
         if (Objects.nonNull(options.getAnnotations()) && !options.getAnnotations().isEmpty()) {
-          // The annotations are shared with the version they were taken from, which replaces its map rather than
-          // changing it; the copy gets a map of its own all the same.
+          // The payloads are the caller's copies, which this version owns from now on.
           versionedObjectMetadata.setAnnotations(new TreeMap<>(options.getAnnotations()));
         }
         versionedObjectMetadata.setObjectLock(options.getObjectLock());

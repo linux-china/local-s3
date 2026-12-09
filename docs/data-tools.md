@@ -496,14 +496,15 @@ Currently aligned with **Iceberg 1.11.0** (spec v1, v2 and v3), and all of it th
   It is therefore **skipped** when the location is **outside the warehouse** (e.g. a table created with
   `location=s3://my-app-data/orders`), whose files stay where they are; when another table of the catalog keeps its
   metadata under that location — which happens when a table is created under the name of a dropped or renamed one,
-  because the default location of a table is derived from its name; or when the location is the **root of a bucket**
+  because the default location of a table is derived from its name — or has its own location there, even with its
+  metadata kept elsewhere with `write.metadata.path`; or when the location is the **root of a bucket**
   (`s3://bucket`), which holds more than the table. A table given an explicit `location` that shares its prefix with
   other objects of the warehouse takes them with it when purged, so keep such a location to the table alone. `icebergCatalog(iceberg ->
   iceberg.uniqueTableLocation(true))` gives every table a location of its own instead, which is the
   `unique-table-location` of the Iceberg catalogs.
   A table that keeps its metadata elsewhere with `write.metadata.path` has that directory purged as well, under the
-  same rules: it is skipped when it is outside the warehouse, when another table keeps its metadata there too, or when
-  it is the root of a bucket.
+  same rules: it is skipped when it is outside the warehouse, when another table keeps its metadata or its data there
+  too, or when it is the root of a bucket.
 
 ## Amazon S3 Tables
 

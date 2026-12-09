@@ -194,7 +194,7 @@ in-memory `LocalS3Store`, i.e. an MVStore that never writes a file.
 |---|---|---|
 | `buckets` | bucket name | the settings of the bucket, e.g. region, versioning, ACL, CORS, without its objects |
 | `objects/<bucket>` | object key | the metadata of the object without its versions, e.g. its virtual version |
-| `versions/<bucket>` | object key + `\0` + version ID | the metadata of that version of the object |
+| `versions/<bucket>` | object key + `\0` + version ID | the metadata of that version of the object, with the content IDs of its annotations, whose payloads are in `.storage/` |
 | `uploads/<bucket>` | object key | the multipart uploads in progress for that key |
 | `vectors/buckets` | vector bucket name | the settings of the vector bucket, e.g. encryption and policy, without its indexes |
 | `vectors/indexes/<bucket>` | index name | the configuration of the index, without its vectors |
@@ -257,7 +257,7 @@ records, and in memory in contiguous `float` arrays, so a query reads no file.
 ```
 <data-path>/
 ├── buckets.mvstore            metadata of all S3 buckets and vector buckets
-├── .storage/                  content of objects and parts
+├── .storage/                  content of objects, parts and annotation payloads
 │   ├── 3f/a2/<id>             one file per content ID, in two levels of hashed subdirectories
 │   └── .request-bodies/       temporary files of large request bodies, renamed into place on store
 └── vectors/

@@ -243,7 +243,7 @@ A vector that contains `NaN` or an infinite value is rejected the same way by `P
 distance metric, since its distance to any vector is `NaN`.
 
 `PutVectors` also applies the limits of AWS to each vector, with `ValidationException`: a key of at most 1024
-characters, metadata of at most 40 KB, and filterable metadata — the metadata without the `nonFilterableMetadataKeys`
+characters (Unicode code points, so a character beyond the BMP counts once), metadata of at most 40 KB, and filterable metadata — the metadata without the `nonFilterableMetadataKeys`
 of the index — of at most 2 KB. A size is the one of the metadata written as JSON in UTF-8.
 
 In the metadata filter of `QueryVectors`, every key of an object is a condition that must hold, `$and` and `$or`

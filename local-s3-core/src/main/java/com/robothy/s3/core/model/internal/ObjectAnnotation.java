@@ -8,16 +8,23 @@ import lombok.NoArgsConstructor;
 /**
  * An annotation of an object version, see {@code docs/semantics.md#object-annotations}.
  *
- * <p>Never changed once it is held by a version: a put replaces it, and the map of the version that holds it, so that a
- * copy, which takes the map of its source under the read lock and stores it later, can share the instances.
+ * <p>The payload is stored in the {@linkplain com.robothy.s3.core.storage.Storage} rather than here: a version is
+ * written and read whole, so a payload held here would be written again by every change of the version, e.g. of its
+ * tags, and read by every listing of its key.
+ *
+ * <p>Never changed once it is held by a version: a put replaces it, and the map of the version that holds it.
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ObjectAnnotation {
 
-  private String payload;
+  /**
+   * The ID of the payload in the {@linkplain com.robothy.s3.core.storage.Storage}; owned by this annotation, so a copy
+   * of it stores the payload again under an ID of its own.
+   */
+  private Long fileId;
 
   /**
    * The hex encoded MD5 digest of the payload.

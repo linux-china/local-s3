@@ -131,11 +131,14 @@ class PutVectorsServiceTest {
     service.createVectorBucket(BUCKET, null);
     service.createIndex(BUCKET, INDEX, VectorDataType.FLOAT32, 2, DistanceMetric.EUCLIDEAN, List.of("text"));
 
+    // Counted in characters: 1024 characters beyond the BMP are 2048 UTF-16 units.
     service.putVectors(BUCKET, INDEX, List.of(vector("k".repeat(1024), 1.0f, 0.0f),
+        vector("\uD83D\uDE00".repeat(1024), 1.0f, 0.0f),
         vector("text", Map.of("text", "x".repeat(30 * 1024), "genre", "drama"), 1.0f, 0.0f)));
 
     List<PutInputVector> rejected = List.of(
         vector("k".repeat(1025), 1.0f, 0.0f),
+        vector("\uD83D\uDE00".repeat(1025), 1.0f, 0.0f),
         vector("big", Map.of("text", "x".repeat(41 * 1024)), 1.0f, 0.0f),
         vector("filterable", Map.of("genre", "x".repeat(3 * 1024)), 1.0f, 0.0f));
     for (PutInputVector vector : rejected) {

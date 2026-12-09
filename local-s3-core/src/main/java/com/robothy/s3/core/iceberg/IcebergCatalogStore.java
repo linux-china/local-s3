@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import org.h2.mvstore.MVMap;
 import org.jspecify.annotations.Nullable;
 
@@ -339,16 +340,33 @@ public final class IcebergCatalogStore {
   }
 
   /**
-   * Whether any table or view keeps its metadata file under a location, which is what makes purging that location
-   * unsafe: the files there belong to something the catalog still points at.
+   * Whether any table or view lives under a location, which is what makes purging that location unsafe: the files
+   * there belong to something the catalog still points at. A table lives there when its metadata file does, or when
+   * its own location does, which a table that keeps its metadata elsewhere with {@code write.metadata.path} needs
+   * {@code tableLocation} to tell.
    *
    * @param location the location, without a trailing {@code /}, e.g. {@code s3://warehouse/db/orders}.
+   * @param tableLocation the location of a table, read from its metadata file; {@code null} if it names none or the
+   *     file can't be read.
    * @return {@code true} if a table or a view of the catalog lives under it.
    */
-  public boolean anyTableUnder(String location) {
+  public boolean anyTableUnder(String location, Function<IcebergTableRecord, @Nullable String> tableLocation) {
     String prefix = IcebergJson.stripTrailingSlash(location) + "/";
+    List<IcebergTableRecord> elsewhere = new ArrayList<>();
     for (String json : tables.values()) {
-      if (json != null && JsonUtils.fromJson(json, IcebergTableRecord.class).metadataLocation().startsWith(prefix)) {
+      if (json == null) {
+        continue;
+      }
+      IcebergTableRecord record = JsonUtils.fromJson(json, IcebergTableRecord.class);
+      if (record.metadataLocation().startsWith(prefix)) {
+        return true;
+      }
+      elsewhere.add(record);
+    }
+    // Only read the metadata files once no pointer settles it: that is one read per table of the catalog.
+    for (IcebergTableRecord record : elsewhere) {
+      String other = tableLocation.apply(record);
+      if (other != null && (IcebergJson.stripTrailingSlash(other) + "/").startsWith(prefix)) {
         return true;
       }
     }
