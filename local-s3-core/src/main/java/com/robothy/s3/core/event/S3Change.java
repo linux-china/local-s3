@@ -104,8 +104,9 @@ public record S3Change(S3ChangeType type, String operation, String bucketName, S
 
   /**
    * A change of an object version that still exists afterwards: {@linkplain S3ChangeType#OBJECT_CREATED},
-   * {@linkplain S3ChangeType#OBJECT_TAGGING_PUT}, {@linkplain S3ChangeType#OBJECT_TAGGING_DELETED} or
-   * {@linkplain S3ChangeType#OBJECT_ACL_PUT}.
+   * {@linkplain S3ChangeType#OBJECT_TAGGING_PUT}, {@linkplain S3ChangeType#OBJECT_TAGGING_DELETED},
+   * {@linkplain S3ChangeType#OBJECT_ACL_PUT}, {@linkplain S3ChangeType#OBJECT_ANNOTATION_PUT} or
+   * {@linkplain S3ChangeType#OBJECT_ANNOTATION_DELETED}.
    */
   public static S3Change objectVersion(S3ChangeType type, String operation, String bucketName, String key,
                                        String versionId, long size, String etag) {
@@ -233,6 +234,8 @@ public record S3Change(S3ChangeType type, String operation, String bucketName, S
       case OBJECT_TAGGING_PUT -> "s3:ObjectTagging:Put";
       case OBJECT_TAGGING_DELETED -> "s3:ObjectTagging:Delete";
       case OBJECT_ACL_PUT -> "s3:ObjectAcl:Put";
+      case OBJECT_ANNOTATION_PUT -> "s3:ObjectAnnotation:Put";
+      case OBJECT_ANNOTATION_DELETED -> "s3:ObjectAnnotation:Delete";
       case BUCKET_CREATED, BUCKET_DELETED, MULTIPART_UPLOAD_ABORTED -> null;
     };
   }

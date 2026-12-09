@@ -104,13 +104,6 @@ public class LocalS3RouterFactory {
       new NotImplementedOperation("WriteGetObjectResponse", POST, "/WriteGetObjectResponse", null),
       // Re-encrypting an object in place; without the route, its request would overwrite the object with the body.
       new NotImplementedOperation("UpdateObjectEncryption", PUT, BUCKET_KEY_PATH, has("encryption")),
-      // Object annotations. Without these routes, their requests would reach GetObject, PutObject, which would
-      // overwrite the object with the annotation, or DeleteObject.
-      new NotImplementedOperation("DeleteObjectAnnotation", DELETE, BUCKET_KEY_PATH, has("annotation")),
-      new NotImplementedOperation("GetObjectAnnotation", GET, BUCKET_KEY_PATH, has("annotation", "annotationName")),
-      new NotImplementedOperation("ListObjectAnnotations", GET, BUCKET_KEY_PATH,
-          has("annotation").andHasNot("annotationName")),
-      new NotImplementedOperation("PutObjectAnnotation", PUT, BUCKET_KEY_PATH, has("annotation")),
       // S3 Metadata. Without these routes, their requests would reach ListObjects, CreateBucket, PostObject or, worst,
       // DeleteBucket.
       new NotImplementedOperation("CreateBucketMetadataConfiguration", POST, BUCKET_PATH, has("metadataConfiguration")),
@@ -328,6 +321,7 @@ public class LocalS3RouterFactory {
                                    BucketNotificationController bucketNotification,
                                    BucketStoredConfigurationController storedConfiguration,
                                    ObjectTaggingController objectTagging,
+                                   ObjectAnnotationController objectAnnotation,
                                    ObjectLockController objectLock) {
 
     static SharedControllers create(ServiceFactory serviceFactory) {
@@ -338,6 +332,7 @@ public class LocalS3RouterFactory {
           new BucketNotificationController(serviceFactory),
           new BucketStoredConfigurationController(serviceFactory),
           new ObjectTaggingController(serviceFactory),
+          new ObjectAnnotationController(serviceFactory),
           new ObjectLockController(serviceFactory));
     }
   }
@@ -514,20 +509,24 @@ public class LocalS3RouterFactory {
   }
 
   /**
-   * The operations that read an object, its metadata or its tags, i.e. the {@code GET} and {@code HEAD}
-   * requests addressed at one. {@code ListParts} is here as well: it reads the parts of an upload.
+   * The operations that read an object, its metadata, its tags or its annotations, i.e. the {@code GET} and
+   * {@code HEAD} requests addressed at one. {@code ListParts} is here as well: it reads the parts of an upload.
    */
   private static void objectReadRoutes(Routes routes, ServiceFactory factory, SharedControllers shared) {
     routes
         .add("GetObject", GET, BUCKET_KEY_PATH, HeaderCondition.hasNot(AmzHeaderNames.X_AMZ_OBJECT_ATTRIBUTES),
             new GetObjectController(factory))
         .add("GetObjectAcl", GET, BUCKET_KEY_PATH, has("acl"), new GetObjectAclController(factory))
+        .add("GetObjectAnnotation", GET, BUCKET_KEY_PATH, has("annotation", "annotationName"),
+            shared.objectAnnotation()::get)
         .add("GetObjectAttributes", GET, BUCKET_KEY_PATH, has("attributes"),
             HeaderCondition.has(AmzHeaderNames.X_AMZ_OBJECT_ATTRIBUTES), new GetObjectAttributesController(factory))
         .add("GetObjectLegalHold", GET, BUCKET_KEY_PATH, has("legal-hold"), shared.objectLock()::getLegalHold)
         .add("GetObjectRetention", GET, BUCKET_KEY_PATH, has("retention"), shared.objectLock()::getRetention)
         .add("GetObjectTagging", GET, BUCKET_KEY_PATH, has("tagging"), shared.objectTagging()::get)
         .add("HeadObject", HEAD, BUCKET_KEY_PATH, new HeadObjectController(factory))
+        .add("ListObjectAnnotations", GET, BUCKET_KEY_PATH, has("annotation").andHasNot("annotationName"),
+            shared.objectAnnotation()::list)
         .add("ListParts", GET, BUCKET_KEY_PATH, has("uploadId"), new ListPartsController(factory));
   }
 
@@ -546,9 +545,11 @@ public class LocalS3RouterFactory {
         .add("CreateMultipartUpload", POST, BUCKET_KEY_PATH, has("uploads"),
             new CreateMultipartUploadController(factory))
         .add("DeleteObject", DELETE, BUCKET_KEY_PATH, new DeleteObjectController(factory))
+        .add("DeleteObjectAnnotation", DELETE, BUCKET_KEY_PATH, has("annotation"), shared.objectAnnotation()::delete)
         .add("DeleteObjectTagging", DELETE, BUCKET_KEY_PATH, has("tagging"), shared.objectTagging()::delete)
         .add("PutObject", PUT, BUCKET_KEY_PATH, new PutObjectController(factory))
         .add("PutObjectAcl", PUT, BUCKET_KEY_PATH, has("acl"), new PutObjectAclController(factory))
+        .add("PutObjectAnnotation", PUT, BUCKET_KEY_PATH, has("annotation"), shared.objectAnnotation()::put)
         .add("PutObjectLegalHold", PUT, BUCKET_KEY_PATH, has("legal-hold"), shared.objectLock()::putLegalHold)
         .add("PutObjectRetention", PUT, BUCKET_KEY_PATH, has("retention"), shared.objectLock()::putRetention)
         .add("PutObjectTagging", PUT, BUCKET_KEY_PATH, has("tagging"), shared.objectTagging()::put)

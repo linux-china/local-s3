@@ -32,9 +32,11 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + DeleteBucketTagging
 + DeleteBucketWebsite
 + DeleteObject
++ DeleteObjectAnnotation
 + DeleteObjects
 + DeleteObjectTagging
 + GetObject
++ GetObjectAnnotation
 + GetObjectTagging
 + GetObjectAcl
 + PutObjectAcl
@@ -71,6 +73,7 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + ListBucketMetricsConfigurations
 + ListBuckets
 + ListDirectoryBuckets
++ ListObjectAnnotations
 + ListObjects
 + ListObjectsV2
 + ListObjectVersions
@@ -97,6 +100,7 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + PutBucketTagging
 + PostObject
 + PutObject
++ PutObjectAnnotation
 + PutObjectTagging
 + PutObjectLegalHold
 + PutObjectLockConfiguration
@@ -179,6 +183,11 @@ Server-side encryption with customer-provided keys (SSE-C) is accepted and echoe
 The `x-amz-server-side-encryption*` headers of SSE-S3, SSE-KMS and DSSE-KMS are stored with the object and answered
 like Amazon S3 answers them, but nothing is encrypted either, see
 [semantics.md](semantics.md#server-side-encryption-with-s3-managed-and-kms-keys-sse-s3-sse-kms).
+
+Object annotations (`PutObjectAnnotation`, `GetObjectAnnotation`, `ListObjectAnnotations`, `DeleteObjectAnnotation`)
+attach named payloads of UTF-8 text to an object version, and `CopyObject` copies them unless
+`x-amz-object-annotation-directive` is `EXCLUDE`; see [semantics.md](semantics.md#object-annotations). The annotation
+table of S3 Metadata (`UpdateBucketMetadataAnnotationTableConfiguration`) still answers `501`.
 
 `PostObject` is the upload of a file by an HTML form that a browser posts to a bucket, with its policy document and
 signature; see [semantics.md](semantics.md#browser-form-uploads-post-object).
@@ -388,12 +397,6 @@ with a clear error instead of appearing to succeed. If your tests need one of th
 
 **Object encryption**
 + UpdateObjectEncryption
-
-**Object annotations**
-+ DeleteObjectAnnotation
-+ GetObjectAnnotation
-+ ListObjectAnnotations
-+ PutObjectAnnotation
 
 **S3 Metadata** (journal, inventory and annotation tables)
 + CreateBucketMetadataConfiguration

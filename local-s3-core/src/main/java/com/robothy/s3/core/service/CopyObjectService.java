@@ -58,6 +58,10 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
           ? options.getTagging().orElse(null)
           : srcObjectAns.getTagging();
 
+      // A version stored with a customer-provided key can't have annotations.
+      boolean copyAnnotations = options.getAnnotationDirective() == CopyObjectOptions.AnnotationDirective.COPY
+          && Objects.isNull(options.getCustomerEncryption());
+
       // putObject stores the content before commitPutObject write locks the destination bucket.
       putObjectAns = putObject(bucket, key, PutObjectOptions.builder()
           .content(srcObjectAns.getContent())
@@ -66,6 +70,7 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
           .size(srcObjectAns.getSize())
           .userMetadata(metadataToUse)
           .tagging(taggingToUse)
+          .annotations(copyAnnotations ? srcObjectAns.getAnnotations() : null)
           // Evaluated by commitPutObject, under the write lock of the destination bucket that the copy is added under.
           .preconditions(options.getPreconditions())
           .checksum(copyChecksum(options, srcObjectAns))

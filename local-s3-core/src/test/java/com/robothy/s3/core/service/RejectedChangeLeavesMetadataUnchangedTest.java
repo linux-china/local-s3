@@ -12,6 +12,7 @@ import com.robothy.s3.core.model.request.CompleteMultipartUploadPartOption;
 import com.robothy.s3.core.model.request.CopyObjectOptions;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
 import com.robothy.s3.core.model.request.ObjectPreconditions;
+import com.robothy.s3.core.model.request.PutObjectAnnotationOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.model.request.RenameObjectOptions;
 import com.robothy.s3.core.model.request.UploadPartOptions;
@@ -135,6 +136,32 @@ class RejectedChangeLeavesMetadataUnchangedTest {
     assertRejected(() -> objectService.copyObject(BUCKET, "copy", CopyObjectOptions.builder()
         .sourceBucket(BUCKET).sourceKey("source")
         .objectLock(new ObjectLock(ObjectLockMode.GOVERNANCE, inOneDay(), null)).build()));
+  }
+
+  @Test
+  void objectAnnotations() {
+    put(BUCKET, "annotated", "annotated");
+    objectService.putObjectAnnotation(BUCKET, "annotated", annotation("kept", "v"));
+    // A condition on the object that doesn't hold, evaluated under the write lock of the bucket.
+    assertRejected(() -> objectService.putObjectAnnotation(BUCKET, "annotated", PutObjectAnnotationOptions.builder()
+        .name("other").payload("v".getBytes(StandardCharsets.UTF_8))
+        .objectIfMatch("\"0123456789abcdef0123456789abcdef\"").build()));
+    assertRejected(() -> objectService.deleteObjectAnnotation(BUCKET, "annotated", null, "kept",
+        "\"0123456789abcdef0123456789abcdef\"", false));
+    // A version that already holds as many annotations as it may.
+    for (int i = 1; i < ObjectAnnotationService.MAX_ANNOTATIONS; i++) {
+      objectService.putObjectAnnotation(BUCKET, "annotated", annotation("n" + i, "v"));
+    }
+    assertRejected(() -> objectService.putObjectAnnotation(BUCKET, "annotated", annotation("one-too-many", "v")));
+    // A version that Object Lock protects keeps its annotations.
+    String locked = objectService.putObject(LOCKED_BUCKET, "locked", content("locked")
+        .objectLock(new ObjectLock(ObjectLockMode.COMPLIANCE, inOneDay(), null)).build()).getVersionId();
+    objectService.putObjectAnnotation(LOCKED_BUCKET, "locked", annotation("kept", "v"));
+    assertRejected(() -> objectService.deleteObjectAnnotation(LOCKED_BUCKET, "locked", locked, "kept", null, true));
+  }
+
+  private static PutObjectAnnotationOptions annotation(String name, String payload) {
+    return PutObjectAnnotationOptions.builder().name(name).payload(payload.getBytes(StandardCharsets.UTF_8)).build();
   }
 
   @Test

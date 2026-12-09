@@ -1,5 +1,6 @@
 package com.robothy.s3.core.model.request;
 
+import com.robothy.s3.core.model.internal.ObjectAnnotation;
 import com.robothy.s3.core.model.internal.CustomerEncryption;
 import com.robothy.s3.core.model.internal.ServerSideEncryption;
 import com.robothy.s3.core.model.internal.ObjectLock;
@@ -9,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -57,6 +59,11 @@ public class PutObjectOptions {
   private RequestChecksum checksum;
 
   private String[][] tagging;
+
+  /**
+   * The annotations to store the object with, e.g. those that a copy copies; {@code null} for none.
+   */
+  private NavigableMap<String, ObjectAnnotation> annotations;
 
   private Map<String, String> userMetadata;
 

@@ -6,6 +6,8 @@ package com.robothy.s3.core.exception;
 public enum S3ErrorCode {
 
   AccessDenied("AccessDenied", 403, "Access Denied"),
+  AnnotationLimitExceeded("AnnotationLimitExceeded", 400, "The request would exceed the maximum number of annotations allowed per object."),
+  AnnotationNameTooLong("AnnotationNameTooLong", 400, "The annotation name exceeds 512 bytes."),
   AccessForbidden("AccessForbidden", 403, "CORSResponse: This CORS request is not allowed."),
   //AccountProblem("AccountProblem", 403, "There is a problem with your AWS account that prevents the action from completing successfully. Contact AWS Support for further assistance."),
   //AllAccessDisabled("AllAccessDisabled", 403, "All access to this Amazon S3 resource has been disabled. Contact AWS Support for further assistance."),
@@ -33,6 +35,7 @@ public enum S3ErrorCode {
   InternalError("InternalError", 500, "We encountered an internal error. Please try again."),
   InvalidAccessKeyId("InvalidAccessKeyId", 403, "The AWS access key ID you provided does not exist in our records."),
   //InvalidAddressingHeader("InvalidAddressingHeader", 400, "You must specify the Anonymous role."),
+  InvalidAnnotationName("InvalidAnnotationName", 400, "The annotation name you provided is invalid."),
   InvalidArgument("InvalidArgument", 400, "Invalid Argument"),
   InvalidBucketName("InvalidBucketName", 400, "The specified bucket is not valid."),
   InvalidBucketState("InvalidBucketState", 409, "The request is not valid with the current state of the bucket."),
@@ -73,6 +76,7 @@ public enum S3ErrorCode {
   MissingSecurityHeader("MissingSecurityHeader", 400, "Your request was missing a required header."),
   MissingRequestBodyError("MissingRequestBodyError", 400, "This happens when the user sends an empty XML document as a request. The error message is, \"Request body is empty.\""),
   //NoLoggingStatusForKey("NoLoggingStatusForKey", 400, "There is no such thing as a logging status subresource for a key."),
+  NoSuchAnnotation("NoSuchAnnotation", 404, "The specified annotation does not exist on this object."),
   NoSuchBucket("NoSuchBucket", 404, "The specified bucket does not exist."),
   NoSuchBucketPolicy("NoSuchBucketPolicy", 404, "The specified bucket does not have a bucket policy."),
   NoSuchConfiguration("NoSuchConfiguration", 404, "The specified configuration does not exist."),
@@ -111,6 +115,7 @@ public enum S3ErrorCode {
   //TokenRefreshRequired("TokenRefreshRequired", 400, "The provided token must be refreshed."),
   //TooManyBuckets("TooManyBuckets", 400, "You have attempted to create more buckets than allowed."),
   UnexpectedContent("UnexpectedContent", 400, "This request does not support content."),
+  UnsupportedMediaType("UnsupportedMediaType", 415, "The annotation payload is not valid UTF-8 encoded text."),
   //UnresolvableGrantByEmailAddress("UnresolvableGrantByEmailAddress", 400, "The email address you provided does not match any account on record."),
   //UserKeyMustBeSpecified("UserKeyMustBeSpecified", 400, "The bucket POST must contain the specified field name. If it is specified, check the order of the fields."),
   XAmzContentSHA256Mismatch("XAmzContentSHA256Mismatch", 400, "The provided 'x-amz-content-sha256' header does not match what was computed."),

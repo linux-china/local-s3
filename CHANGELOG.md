@@ -122,6 +122,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 
 ### Added
 
++ **Object annotations**: `PutObjectAnnotation`, `GetObjectAnnotation`, `ListObjectAnnotations` and
+  `DeleteObjectAnnotation`, which answered `501 NotImplemented`, attach named payloads of UTF-8 text to an object
+  version, with the names, limits, checksums and errors of Amazon S3. `CopyObject` copies them unless
+  `x-amz-object-annotation-directive: EXCLUDE`, and listeners receive `OBJECT_ANNOTATION_PUT` and
+  `OBJECT_ANNOTATION_DELETED`; see [object annotations](docs/semantics.md#object-annotations).
 + **Configurable clock skew**: the 15 minutes that the time of a signed request may be from the clock of the service
   are configurable, for a Docker Desktop, WSL2 or Colima VM whose clock drifts after the host sleeps:
   `s3Api(s3 -> s3.allowedClockSkew(Duration.ofHours(1)))`, `LOCAL_S3_ALLOWED_CLOCK_SKEW=1h` (`--allowed-clock-skew`)

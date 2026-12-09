@@ -92,6 +92,7 @@ class CopyObjectController extends ObjectHttpRequestHandler {
             SystemMetadataHeaders.websiteRedirectLocation(name -> request.header(name).orElse(null)))
         .taggingDirective(taggingDirective)
         .tagging(tagging)
+        .annotationDirective(parseAnnotationDirective(request))
         // If-Match and If-None-Match of the destination, like a PutObject; x-amz-copy-source-if-* of the source.
         .preconditions(RequestUtils.extractPreconditions(request))
         .sourcePreconditions(RequestUtils.extractCopySourcePreconditions(request))
@@ -101,6 +102,25 @@ class CopyObjectController extends ObjectHttpRequestHandler {
         .serverSideEncryption(ServerSideEncryptionHeaders.fromRequest(request, customerEncryption))
         .sourceCustomerEncryption(CustomerEncryptionHeaders.fromCopySourceRequest(request))
         .build();
+  }
+
+  /**
+   * The directive is a header, or a query parameter of the same name.
+   */
+  private CopyObjectOptions.AnnotationDirective parseAnnotationDirective(RouterHttpRequest request) {
+    String directive = request.header(AmzHeaderNames.X_AMZ_OBJECT_ANNOTATION_DIRECTIVE)
+        .or(() -> request.parameter(AmzHeaderNames.X_AMZ_OBJECT_ANNOTATION_DIRECTIVE))
+        .orElse(null);
+    if (directive == null) {
+      return CopyObjectOptions.AnnotationDirective.COPY;
+    }
+
+    try {
+      return CopyObjectOptions.AnnotationDirective.valueOf(directive.trim());
+    } catch (IllegalArgumentException _) {
+      throw new LocalS3InvalidArgumentException(AmzHeaderNames.X_AMZ_OBJECT_ANNOTATION_DIRECTIVE, directive,
+          "Invalid annotation directive.");
+    }
   }
 
   private CopyObjectOptions.TaggingDirective parseTaggingDirective(RouterHttpRequest request) {
