@@ -516,6 +516,83 @@ class IcebergCatalogServiceTest {
   }
 
   @Test
+  void a_commit_that_loses_the_race_deletes_the_metadata_file_it_wrote() {
+    LocalS3Manager s3Manager = LocalS3Manager.createInMemoryS3Manager();
+    s3Manager.bucketService().createBucket("warehouse");
+    IcebergCatalogStore store = spy(IcebergCatalogStore.create(LocalS3Store.inMemory()));
+    IcebergCatalogService racing = new IcebergCatalogService(store, new IcebergMetadataFiles(
+        s3Manager.bucketService(), s3Manager.objectService()), "s3://warehouse/");
+    racing.createNamespace(namespaceRequest("db"));
+    racing.createTable(List.of("db"), IcebergJson.read("""
+        {"name":"orders","schema":%s}""".formatted(SCHEMA)));
+    IcebergIdentifier orders = IcebergIdentifier.of(List.of("db"), "orders");
+
+    // Another writer commits between the loser writing its metadata file and moving the pointer.
+    AtomicBoolean raced = new AtomicBoolean();
+    doAnswer(invocation -> {
+      if (raced.compareAndSet(false, true)) {
+        racing.updateTable(orders, IcebergJson.read("""
+            {"requirements":[],"updates":[{"action":"set-properties","updates":{"winner":"true"}}]}"""), false);
+      }
+      return invocation.callRealMethod();
+    }).when(store).replaceTable(any(IcebergTableRecord.class), any(IcebergTableRecord.class));
+
+    IcebergCatalogException lost = assertThrows(IcebergCatalogException.class,
+        () -> racing.updateTable(orders, IcebergJson.read("""
+            {"requirements":[],"updates":[{"action":"set-properties","updates":{"loser":"true"}}]}"""), false));
+    assertEquals(409, lost.status());
+
+    List<String> metadataFiles = keysUnder(s3Manager, "db/orders/metadata/");
+    assertEquals(2, metadataFiles.size(), "Only the create and the winning commit keep a file: " + metadataFiles);
+    assertTrue(metadataFiles.contains(metadataLocation(racing.loadTable(orders, false))
+        .substring("s3://warehouse/".length())));
+  }
+
+  @Test
+  void a_transaction_that_fails_deletes_the_metadata_files_it_wrote() {
+    LocalS3Manager s3Manager = LocalS3Manager.createInMemoryS3Manager();
+    s3Manager.bucketService().createBucket("warehouse");
+    IcebergCatalogStore store = spy(IcebergCatalogStore.create(LocalS3Store.inMemory()));
+    IcebergCatalogService racing = new IcebergCatalogService(store, new IcebergMetadataFiles(
+        s3Manager.bucketService(), s3Manager.objectService()), "s3://warehouse/");
+    racing.createNamespace(namespaceRequest("db"));
+    for (String name : List.of("a", "b")) {
+      racing.createTable(List.of("db"), IcebergJson.read("""
+          {"name":"%s","schema":%s}""".formatted(name, SCHEMA)));
+    }
+    IcebergIdentifier b = IcebergIdentifier.of(List.of("db"), "b");
+    String aBefore = metadataLocation(racing.loadTable(IcebergIdentifier.of(List.of("db"), "a"), false));
+
+    // b is committed to after the transaction prepared it, so the transaction moves a, loses b and rolls a back.
+    AtomicBoolean raced = new AtomicBoolean();
+    doAnswer(invocation -> {
+      IcebergTableRecord expected = invocation.getArgument(0);
+      if (expected.name().equals("b") && raced.compareAndSet(false, true)) {
+        racing.updateTable(b, IcebergJson.read("""
+            {"requirements":[],"updates":[{"action":"set-properties","updates":{"winner":"true"}}]}"""), false);
+      }
+      return invocation.callRealMethod();
+    }).when(store).replaceTable(any(IcebergTableRecord.class), any(IcebergTableRecord.class));
+
+    String change = """
+        {"identifier":{"namespace":["db"],"name":"%s"},"requirements":[],
+         "updates":[{"action":"set-properties","updates":{"k":"v"}}]}""";
+    assertThrows(IcebergCatalogException.class, () -> racing.commitTransaction(IcebergJson.read("""
+        {"table-changes":[%s,%s]}""".formatted(change.formatted("a"), change.formatted("b")))));
+
+    assertEquals(aBefore, metadataLocation(racing.loadTable(IcebergIdentifier.of(List.of("db"), "a"), false)));
+    assertEquals(1, keysUnder(s3Manager, "db/a/metadata/").size(), "The rolled back file of a is deleted.");
+    assertEquals(2, keysUnder(s3Manager, "db/b/metadata/").size(), "Only the create and the winner of b keep a file.");
+  }
+
+  private static List<String> keysUnder(LocalS3Manager s3Manager, String prefix) {
+    List<String> keys = new ArrayList<>();
+    s3Manager.objectService().listObjectVersions("warehouse", null, null, 1000, prefix, null)
+        .getVersions().forEach(version -> keys.add(version.key()));
+    return keys;
+  }
+
+  @Test
   void a_missing_namespace_and_a_missing_table_are_told_apart() {
     IcebergCatalogException missingNamespace = assertThrows(IcebergCatalogException.class,
         () -> catalog.loadNamespace(List.of("nope")));
