@@ -5,10 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.robothy.s3.rest.LocalS3;
 import com.robothy.s3.rest.LocalS3Builder;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -164,8 +167,22 @@ class S3ExpressIntegrationTest {
     return URI.create("http://localhost:" + localS3.getPort());
   }
 
+  /**
+   * The SDK addresses a directory bucket virtual-hosted-style only, at {@code <bucket>.localhost}, which not every
+   * resolver maps to the loopback address, see {@code docs/deployment.md#virtual-hosted-style-requests}.
+   */
   private S3Client s3(URI endpoint) {
+    assumeTrue(resolvesToLoopback(BUCKET + "." + endpoint.getHost()),
+        "*." + endpoint.getHost() + " doesn't resolve to the loopback address.");
     return s3(endpoint, false);
+  }
+
+  private static boolean resolvesToLoopback(String host) {
+    try {
+      return InetAddress.getByName(host).isLoopbackAddress();
+    } catch (UnknownHostException e) {
+      return false;
+    }
   }
 
   /**

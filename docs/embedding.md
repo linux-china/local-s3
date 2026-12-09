@@ -2,7 +2,7 @@
 
 LocalS3 runs inside a JVM as well as on its own: started from Java code, by an IDE plugin for as long as the IDE runs,
 as a bean of a Spring Boot application, per test with a JUnit 5 annotation, or in a container managed by
-Testcontainers. All artifacts are published to Maven Central under the group `io.github.robothy`, and require Java 25.
+Testcontainers. All artifacts are published to Maven Central under the group `org.mvnsearch`, and require Java 25.
 
 - [Java API](#java-api)
 - [JetBrains IDEs](#jetbrains-ides)
@@ -787,7 +787,7 @@ client is never part of a transaction of the application, so this only concerns 
 
 An application that embeds LocalS3, with the starter or with the Java API, can be built into a GraalVM native
 executable, e.g. with `./gradlew nativeCompile` of Spring Boot, without metadata of its own: `local-s3-datatypes`,
-`local-s3-core` and `local-s3-rest` each carry a `META-INF/native-image/io.github.robothy/<module>/reachability-metadata.json`,
+`local-s3-core` and `local-s3-rest` each carry a `META-INF/native-image/org.mvnsearch/<module>/reachability-metadata.json`,
 generated from their classes when they are built, that registers what LocalS3 reaches reflectively — the classes that
 Jackson reads and writes, the JDK collections that a `PERSISTENCE` service reads its metadata back into, and the page of
 the console. A Spring Boot 4 application with the starter, built with GraalVM 25, answers the S3, S3 Vectors, S3 Tables,
