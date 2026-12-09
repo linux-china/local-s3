@@ -20,6 +20,7 @@ import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.utils.XmlUtils;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -48,8 +49,11 @@ class ObjectAnnotationController {
     try (InputStream in = body.getDecodedBody()) {
       // One byte more than an annotation may have is enough to reject a larger one without buffering all of it.
       payload = in.readNBytes(ObjectAnnotationService.MAX_PAYLOAD_BYTES + 1);
-      // Read to its end, so that the trailing checksum of an aws-chunked body is known.
-      in.transferTo(OutputStream.nullOutputStream());
+      // Read to its end, so that the trailing checksum of an aws-chunked body is known; a payload that is too large is
+      // rejected before its checksum is verified, so it needn't be.
+      if (payload.length <= ObjectAnnotationService.MAX_PAYLOAD_BYTES) {
+        in.transferTo(OutputStream.nullOutputStream());
+      }
     }
 
     ObjectAnnotationAns ans = annotationService.putObjectAnnotation(bucketName, key,
@@ -73,6 +77,17 @@ class ObjectAnnotationController {
     ChecksumHeaders.addHeaders(response, annotation.getChecksum());
     ResponseUtils.putHeaderIfPresent(response, AmzHeaderNames.X_AMZ_OBJECT_VERSION_ID, ans.getVersionId());
     response.putHeader(AmzHeaderNames.X_AMZ_SERVER_SIDE_ENCRYPTION, ans.getServerSideEncryption());
+  }
+
+  /**
+   * Whether the head of a request is of a {@code PutObjectAnnotation} that declares a payload larger than an annotation
+   * may have, which is rejected before its body is received; see {@code docs/semantics.md#object-annotations}.
+   */
+  static boolean declaresTooLargePayload(RouterHttpRequest head) {
+    if (!HttpMethod.PUT.equals(head.getMethod()) || head.parameter("annotation").isEmpty()) {
+      return false;
+    }
+    return RequestUtils.declaredContentLength(head).orElse(0) > ObjectAnnotationService.MAX_PAYLOAD_BYTES;
   }
 
   void get(RouterHttpRequest request, RouterHttpResponse response) {

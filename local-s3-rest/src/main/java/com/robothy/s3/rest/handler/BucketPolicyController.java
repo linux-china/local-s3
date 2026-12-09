@@ -7,6 +7,7 @@ import com.robothy.s3.core.service.BucketPolicyService;
 import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.rest.assertions.RequestAssertions;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.netty.RequestBodies;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -35,7 +36,8 @@ class BucketPolicyController {
   void put(RouterHttpRequest request, RouterHttpResponse response) throws IOException {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     try(InputStream in = RequestBodies.inputStream(request.getBody()) ){
-      bucketPolicyService.putBucketPolicy(bucketName, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+      bucketPolicyService.putBucketPolicy(bucketName,
+          new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8));
     }
     ResponseUtils.addDateHeader(response);
     ResponseUtils.addServerHeader(response);

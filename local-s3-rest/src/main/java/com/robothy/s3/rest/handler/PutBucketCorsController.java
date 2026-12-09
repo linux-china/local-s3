@@ -30,7 +30,7 @@ class PutBucketCorsController implements RouterHttpRequestHandler {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     CORSConfiguration configuration;
     try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-      configuration = xmlMapper.readValue(in, CORSConfiguration.class);
+      configuration = xmlMapper.readValue(RequestUtils.readConfigurationBody(in), CORSConfiguration.class);
     } catch (JacksonException _) {
       throw new InvalidCORSConfigurationException("The XML you provided was not well-formed or did not validate "
           + "against our published schema.");

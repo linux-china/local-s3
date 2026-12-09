@@ -9,6 +9,7 @@ import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.datatypes.VersioningConfiguration;
 import com.robothy.s3.rest.assertions.RequestAssertions;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.netty.RequestBodies;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -30,8 +31,11 @@ class PutBucketVersioningController implements RouterHttpRequestHandler {
   @Override
   public void handle(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
-    InputStream requestBody = RequestBodies.inputStream(request.getBody());
-    VersioningConfiguration versioningConfiguration = xmlMapper.readValue(requestBody, VersioningConfiguration.class);
+    VersioningConfiguration versioningConfiguration;
+    try (InputStream requestBody = RequestBodies.inputStream(request.getBody())) {
+      versioningConfiguration =
+          xmlMapper.readValue(RequestUtils.readConfigurationBody(requestBody), VersioningConfiguration.class);
+    }
     // A configuration without a Status, e.g. one that sets MfaDelete only, leaves the versioning of the bucket as it
     // is: a bucket that was never versioned stays so, rather than being suspended.
     Boolean versioningEnabled = parse(versioningConfiguration.getStatus(), VersioningConfiguration.Suspended);

@@ -138,7 +138,7 @@ class ObjectLockController {
   private <T> T readBody(RouterHttpRequest request, Class<T> type) throws Exception {
     DecodedAmzRequestBody body = RequestUtils.getBody(request);
     try (InputStream in = body.getDecodedBody()) {
-      byte[] bytes = in.readAllBytes();
+      byte[] bytes = RequestUtils.readConfigurationBody(in);
       if (bytes.length == 0) {
         throw new LocalS3RequestException(S3ErrorCode.MissingRequestBodyError, "Request Body is empty");
       }

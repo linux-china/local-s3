@@ -1841,6 +1841,9 @@ public final class S3TablesService {
       bucketService.deleteBucket(bucket);
     } catch (LocalS3Exception e) {
       log.warn("Deleted the table bucket '{}' but not its bucket '{}': {}", record.name(), bucket, e.getMessage());
+    } catch (RuntimeException e) {
+      // E.g. a storage I/O failure: the record is gone already, so a 500 would only make a retry answer 404.
+      log.warn("Deleted the table bucket '{}' but not its bucket '{}'.", record.name(), bucket, e);
     }
   }
 

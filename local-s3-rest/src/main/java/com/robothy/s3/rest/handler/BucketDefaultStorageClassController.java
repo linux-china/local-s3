@@ -10,6 +10,7 @@ import com.robothy.s3.datatypes.enums.StorageClass;
 import com.robothy.s3.rest.assertions.RequestAssertions;
 import com.robothy.s3.rest.netty.RequestBodies;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
@@ -36,7 +37,8 @@ class BucketDefaultStorageClassController {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     DefaultStorageClassConfiguration configuration;
     try (InputStream body = RequestBodies.inputStream(request.getBody())) {
-      configuration = xmlMapper.readValue(body, DefaultStorageClassConfiguration.class);
+      configuration =
+          xmlMapper.readValue(RequestUtils.readConfigurationBody(body), DefaultStorageClassConfiguration.class);
     }
     String value = Objects.isNull(configuration) ? null : configuration.getDefaultStorageClass();
     if (Objects.isNull(value) || value.isBlank()) {

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -323,7 +324,7 @@ public final class IcebergCatalogService {
     String metadataLocation = writeMetadata(location, 0, metadata);
     IcebergTableRecord record = new IcebergTableRecord(namespace, name, false, metadataLocation, null, 0,
         location);
-    if (!store.putTableIfAbsent(record)) {
+    if (!movedOrDiscarded(metadataLocation, () -> store.putTableIfAbsent(record))) {
       throw nameTaken(identifier, false);
     }
     return loadTableResult(metadataLocation, metadata);
@@ -486,8 +487,7 @@ public final class IcebergCatalogService {
    *
    * <p>The requirements are checked, the updates applied, the new metadata file written, and only then is the pointer
    * of the table moved — with a compare-and-set against the record the commit started from. A commit that loses that
-   * race is answered {@code 409 CommitFailedException}, which is what makes the client refresh and retry, and the
-   * metadata file it wrote is left behind unreferenced, exactly as a Hive or JDBC catalog leaves it.
+   * race is answered {@code 409 CommitFailedException}, which is what makes the client refresh and retry.
    *
    * @param identifier the identifier.
    * @param request a {@code CommitTableRequest}: its {@code requirements} and its {@code updates}.
@@ -500,12 +500,12 @@ public final class IcebergCatalogService {
     if (commit.base() == null) {
       IcebergTableRecord created = new IcebergTableRecord(identifier.namespace(), identifier.name(), views,
           commit.metadataLocation(), null, 0, commit.location());
-      if (!store.putTableIfAbsent(created)) {
+      if (!movedOrDiscarded(commit.metadataLocation(), () -> store.putTableIfAbsent(created))) {
         throw IcebergCatalogException.commitFailed(
             "Requirement failed: table already exists: " + identifier);
       }
-    } else if (!store.replaceTable(commit.base(),
-        commit.base().committed(commit.metadataLocation(), commit.location()))) {
+    } else if (!movedOrDiscarded(commit.metadataLocation(), () -> store.replaceTable(commit.base(),
+        commit.base().committed(commit.metadataLocation(), commit.location())))) {
       throw IcebergCatalogException.commitFailed("Cannot commit to " + identifier
           + ": it changed while this commit was being prepared. Refresh the table and try again.");
     }
@@ -547,8 +547,13 @@ public final class IcebergCatalogService {
       identifiers.add(identifier);
     }
     List<Commit> commits = new ArrayList<>();
-    for (int i = 0; i < changes.size(); i++) {
-      commits.add(prepareCommit(identifiers.get(i), (ObjectNode) changes.get(i), false));
+    try {
+      for (int i = 0; i < changes.size(); i++) {
+        commits.add(prepareCommit(identifiers.get(i), (ObjectNode) changes.get(i), false));
+      }
+    } catch (RuntimeException e) {
+      commits.forEach(commit -> files.delete(commit.metadataLocation()));
+      throw e;
     }
 
     List<Commit> applied = new ArrayList<>();
@@ -562,11 +567,11 @@ public final class IcebergCatalogService {
                 commit.base().committed(commit.metadataLocation(), commit.location()));
       } catch (IcebergCatalogException e) {
         // The namespace of a created table was dropped after it was prepared.
-        rollback(applied);
+        abort(commits, applied);
         throw e;
       }
       if (!moved) {
-        rollback(applied);
+        abort(commits, applied);
         throw IcebergCatalogException.commitFailed("Cannot commit the transaction: " + commit.identifier()
             + " changed while it was being prepared. Refresh the tables and try again.");
       }
@@ -575,9 +580,25 @@ public final class IcebergCatalogService {
   }
 
   /**
-   * Move the pointers of the commits of a failed transaction back to where they were.
+   * Abort a failed transaction: move back the pointers it already moved, and delete the metadata files that no pointer
+   * is left on.
    */
-  private void rollback(List<Commit> applied) {
+  private void abort(List<Commit> commits, List<Commit> applied) {
+    List<Commit> stuck = rollback(applied);
+    for (Commit commit : commits) {
+      if (!stuck.contains(commit)) {
+        files.delete(commit.metadataLocation());
+      }
+    }
+  }
+
+  /**
+   * Move the pointers of the commits of a failed transaction back to where they were.
+   *
+   * @return the commits whose pointer couldn't be moved back, and so still point at their metadata file.
+   */
+  private List<Commit> rollback(List<Commit> applied) {
+    List<Commit> stuck = new ArrayList<>();
     for (Commit commit : applied) {
       // Compare-and-set back, so that a commit that landed on the new pointer in the meantime is not overwritten.
       boolean restored = commit.base() == null
@@ -585,8 +606,28 @@ public final class IcebergCatalogService {
               false, commit.metadataLocation(), null, 0, commit.location()))
           : store.replaceTable(commit.base().committed(commit.metadataLocation(), commit.location()), commit.base());
       if (!restored) {
+        stuck.add(commit);
         log.warn("Cannot roll back {} of a failed transaction: it changed after the transaction moved it to {}, so the"
             + " transaction is left partially applied.", commit.identifier(), commit.metadataLocation());
+      }
+    }
+    return stuck;
+  }
+
+  /**
+   * Move a pointer to a metadata file that was just written, and delete the file if the move doesn't happen.
+   *
+   * @return whether the pointer was moved.
+   */
+  private boolean movedOrDiscarded(String metadataLocation, BooleanSupplier move) {
+    boolean moved = false;
+    try {
+      moved = move.getAsBoolean();
+      return moved;
+    } finally {
+      if (!moved) {
+        // Nothing points at the file, and nothing will: the client retries with a file of its own.
+        files.delete(metadataLocation);
       }
     }
   }
@@ -763,8 +804,8 @@ public final class IcebergCatalogService {
     location = IcebergJson.stripTrailingSlash(location);
     ObjectNode metadata = TableMetadataFactory.createViewMetadata(location, request);
     String metadataLocation = writeMetadata(location, 0, metadata);
-    if (!store.putTableIfAbsent(new IcebergTableRecord(namespace, name, true, metadataLocation, null, 0,
-        location))) {
+    IcebergTableRecord record = new IcebergTableRecord(namespace, name, true, metadataLocation, null, 0, location);
+    if (!movedOrDiscarded(metadataLocation, () -> store.putTableIfAbsent(record))) {
       throw nameTaken(identifier, true);
     }
     return loadViewResult(metadataLocation, metadata);

@@ -32,7 +32,7 @@ class BucketLifecycleController {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     String configuration;
     try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-      configuration = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      configuration = new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8);
     }
     String minimumObjectSize = request.header(AmzHeaderNames.X_AMZ_TRANSITION_DEFAULT_MINIMUM_OBJECT_SIZE)
         .orElse(null);

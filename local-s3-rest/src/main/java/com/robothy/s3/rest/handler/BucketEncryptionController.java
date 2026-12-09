@@ -6,6 +6,7 @@ import com.robothy.s3.core.service.BucketEncryptionService;
 import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.rest.assertions.RequestAssertions;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.netty.RequestBodies;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -24,7 +25,8 @@ class BucketEncryptionController {
   void put(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     try(InputStream in = RequestBodies.inputStream(request.getBody())) {
-      this.encryptionService.putBucketEncryption(bucketName, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+      this.encryptionService.putBucketEncryption(bucketName,
+          new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8));
     }
     ResponseUtils.addCommonHeaders(response)
         .status(HttpResponseStatus.OK);

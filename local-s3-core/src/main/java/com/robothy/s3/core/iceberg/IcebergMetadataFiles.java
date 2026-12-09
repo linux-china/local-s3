@@ -111,6 +111,36 @@ public final class IcebergMetadataFiles {
   }
 
   /**
+   * Delete a metadata file that no table points at, e.g. the one of a commit that lost its race. Every version of the
+   * key goes, so a versioned bucket keeps no copy of it either.
+   *
+   * <p>A failure is logged rather than raised: the caller is already answering with the failure of its commit, and a
+   * file left behind is only clutter, which a purge of the table removes.
+   *
+   * @param location the {@code s3://} location of the file.
+   */
+  public void delete(String location) {
+    try {
+      Location parsed = parse(location);
+      String keyMarker = null;
+      String versionIdMarker = null;
+      do {
+        ListObjectVersionsAns page = objectService.listObjectVersions(parsed.bucket(), null, keyMarker,
+            PURGE_PAGE_SIZE, parsed.key(), versionIdMarker);
+        for (VersionItem version : page.getVersions()) {
+          if (version.key().equals(parsed.key())) {
+            objectService.deleteObject(parsed.bucket(), version.key(), version.versionId());
+          }
+        }
+        keyMarker = page.getNextKeyMarker().orElse(null);
+        versionIdMarker = page.getNextVersionIdMarker().orElse(null);
+      } while (keyMarker != null);
+    } catch (RuntimeException e) {
+      log.warn("Failed to delete the unreferenced Iceberg metadata file {}: {}", location, e.toString());
+    }
+  }
+
+  /**
    * Create the warehouse bucket if it doesn't exist, so that a service configured with an Iceberg catalog can be
    * written to without the test first having to create the bucket by hand.
    *

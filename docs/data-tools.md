@@ -380,6 +380,11 @@ the Iceberg client retries on — it refreshes the table, replays its changes an
 converge instead of overwriting one another. `IcebergRestCatalogIntegrationTest` asserts exactly that: four writers
 appending at once end with four snapshots and every writer's rows.
 
+The metadata file of a commit that loses the race is deleted again, and so are those of a transaction that fails or is
+rolled back, and of a create that finds the name taken: nothing points at them, so concurrent writers don't pile up
+unreferenced files under the table's `metadata/`. Deleting one is best effort — a failure is logged, and the file is
+left for a purge of the table to take.
+
 `register` (`POST /v1/namespaces/{namespace}/register`) points a name at a metadata file that already exists. With
 `overwrite=true` — `registerTable(identifier, metadataFileLocation, true)` of Iceberg 1.12 — a table that already holds
 the name is moved to that file with the same compare-and-set as a commit, which is how a table is pointed back at an

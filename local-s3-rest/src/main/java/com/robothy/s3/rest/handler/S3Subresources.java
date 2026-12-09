@@ -22,7 +22,21 @@ final class S3Subresources {
       "policyStatus", "publicAccessBlock", "renameObject", "replication", "requestPayment", "restore", "retention",
       "select", "session", "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website");
 
+  /**
+   * The subresources whose {@code PUT} or {@code POST} sets a configuration, e.g. {@code ?policy}, so that its body
+   * is limited to {@linkplain com.robothy.s3.rest.utils.RequestUtils#MAX_CONFIGURATION_BODY_BYTES}.
+   */
+  static final Set<String> CONFIGURATIONS = Set.of(
+      "abac", "accelerate", "acl", "analytics", "cors", "default-storage-class", "encryption", "intelligent-tiering",
+      "inventory", "legal-hold", "lifecycle", "logging", "metrics", "notification", "object-lock", "ownershipControls",
+      "policy", "publicAccessBlock", "replication", "requestPayment", "restore", "retention", "tagging", "versioning",
+      "website");
+
   private S3Subresources() {
+  }
+
+  static boolean anyConfiguration(Map<String, List<String>> params) {
+    return params != null && params.keySet().stream().anyMatch(CONFIGURATIONS::contains);
   }
 
   static boolean any(Map<String, List<String>> params) {

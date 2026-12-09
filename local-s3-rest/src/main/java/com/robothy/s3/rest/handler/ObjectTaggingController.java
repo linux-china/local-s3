@@ -13,6 +13,7 @@ import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import io.netty.handler.codec.http.HttpResponseStatus;
 
+import java.io.InputStream;
 import java.util.Objects;
 import tools.jackson.dataformat.xml.XmlMapper;
 
@@ -31,7 +32,10 @@ class ObjectTaggingController {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     String key = RequestAssertions.assertObjectKeyProvided(request);
     String versionId = request.parameter("versionId").orElse(null);
-    Tagging tagging = xmlMapper.readValue(RequestUtils.getBody(request).getDecodedBody(), Tagging.class);
+    Tagging tagging;
+    try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
+      tagging = xmlMapper.readValue(RequestUtils.readConfigurationBody(in), Tagging.class);
+    }
     String returnedVersionId = objectTaggingService.putObjectTagging(bucketName, key, versionId, tagging.toArrays());
 
     ResponseUtils.addCommonHeaders(response)

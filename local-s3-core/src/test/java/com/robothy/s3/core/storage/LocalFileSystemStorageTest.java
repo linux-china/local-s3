@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -311,6 +312,8 @@ class LocalFileSystemStorageTest {
     Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(directory);
     Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xr-x"));
     try {
+      // Root, or a process with CAP_DAC_OVERRIDE, can still delete the flat file, so there is nothing to test.
+      assumeFalse(Files.isWritable(directory), "Directory permissions aren't enforced for this user.");
       assertEquals(42L, storage.put(42L, file));
     } finally {
       Files.setPosixFilePermissions(directory, permissions);

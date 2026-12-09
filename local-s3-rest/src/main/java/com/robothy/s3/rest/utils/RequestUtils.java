@@ -15,6 +15,8 @@ import io.netty.handler.codec.DateFormatter;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.QueryStringDecoder;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
@@ -24,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import com.robothy.s3.core.util.Strings;
 
 /**
@@ -34,6 +37,53 @@ public class RequestUtils {
   private static final int MAX_TAG_COUNT = 10;
   private static final int MAX_TAG_KEY_LENGTH = 128;
   private static final int MAX_TAG_VALUE_LENGTH = 256;
+
+  /**
+   * The max size of the body of a request that sets a configuration, e.g. {@code PutBucketPolicy}; see
+   * {@code docs/semantics.md#request-validation}.
+   */
+  public static final int MAX_CONFIGURATION_BODY_BYTES = 1024 * 1024;
+
+  /**
+   * Read the body of a request that sets a configuration, at most {@linkplain #MAX_CONFIGURATION_BODY_BYTES}.
+   *
+   * @param in the body of the request.
+   * @return the bytes of the body.
+   * @throws LocalS3RequestException {@code EntityTooLarge} if the body is larger.
+   */
+  public static byte[] readConfigurationBody(InputStream in) throws IOException {
+    // Only the limit is read, so that a body that is too large is neither copied to the heap nor read to its end.
+    byte[] bytes = in.readNBytes(MAX_CONFIGURATION_BODY_BYTES + 1);
+    if (bytes.length > MAX_CONFIGURATION_BODY_BYTES) {
+      throw configurationBodyTooLarge();
+    }
+    return bytes;
+  }
+
+  public static LocalS3RequestException configurationBodyTooLarge() {
+    return new LocalS3RequestException(S3ErrorCode.EntityTooLarge,
+        "The request body exceeds the maximum allowed size of " + MAX_CONFIGURATION_BODY_BYTES
+            + " bytes for a configuration.");
+  }
+
+  /**
+   * The length of the content a request declares before its body is received: {@code x-amz-decoded-content-length}
+   * of an {@code aws-chunked} body, otherwise {@code Content-Length}. Empty if it declares none, or an invalid one,
+   * which is rejected where the request is decoded or handled.
+   */
+  public static OptionalLong declaredContentLength(RouterHttpRequest head) {
+    boolean awsChunked = head.header(AmzHeaderNames.X_AMZ_CONTENT_SHA256).orElse("").trim().startsWith("STREAMING-");
+    String length = head.header(awsChunked ? AmzHeaderNames.X_AMZ_DECODED_CONTENT_LENGTH
+        : HttpHeaderNames.CONTENT_LENGTH.toString()).orElse(null);
+    if (Objects.isNull(length)) {
+      return OptionalLong.empty();
+    }
+    try {
+      return OptionalLong.of(Long.parseLong(length.trim()));
+    } catch (NumberFormatException _) {
+      return OptionalLong.empty();
+    }
+  }
 
   /**
    * Get the decoded request body. Decode the request body if needed.
