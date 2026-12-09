@@ -1,5 +1,6 @@
 package com.robothy.s3.core.model.answers;
 
+import com.robothy.s3.core.model.internal.ObjectAnnotation;
 import com.robothy.s3.core.model.ObjectExpiration;
 import com.robothy.s3.core.model.internal.CustomerEncryption;
 import com.robothy.s3.core.model.internal.ServerSideEncryption;
@@ -10,6 +11,7 @@ import com.robothy.s3.core.model.internal.SystemMetadata;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import lombok.Builder;
 import lombok.Getter;
@@ -57,6 +59,11 @@ public class GetObjectAns {
    * Tagging of the object; {@code null} when it isn't tagged.
    */
   private String[][] tagging;
+
+  /**
+   * The annotations of the version, which a copy of it copies; {@code null} if it has none.
+   */
+  private NavigableMap<String, ObjectAnnotation> annotations;
 
   /**
    * Value of the {@code Content-Range} response header, e.g. {@code "bytes 0-9/443"}.

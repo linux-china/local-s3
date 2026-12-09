@@ -41,6 +41,16 @@ public enum S3ChangeType {
   OBJECT_ACL_PUT,
 
   /**
+   * An annotation of an object version was put, see {@code docs/semantics.md#object-annotations}.
+   */
+  OBJECT_ANNOTATION_PUT,
+
+  /**
+   * An annotation of an object version was deleted.
+   */
+  OBJECT_ANNOTATION_DELETED,
+
+  /**
    * A multipart upload was aborted, and the parts it had received were deleted.
    */
   MULTIPART_UPLOAD_ABORTED,

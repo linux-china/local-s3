@@ -187,8 +187,7 @@ no report or metric is ever produced and no object changes tier. `RestoreObject`
 [change listeners](embedding.md#listen-to-bucket-and-object-changes) instead, which are told of every committed change.
 
 **Some operations answer `501`.** `GetObjectTorrent`, `SelectObjectContent`, `WriteGetObjectResponse`,
-`UpdateObjectEncryption`, the object annotation operations (`DeleteObjectAnnotation`, `GetObjectAnnotation`,
-`ListObjectAnnotations` and `PutObjectAnnotation`) and the S3 Metadata operations (`CreateBucketMetadataConfiguration`,
+`UpdateObjectEncryption` and the S3 Metadata operations (`CreateBucketMetadataConfiguration`,
 `CreateBucketMetadataTableConfiguration`, `DeleteBucketMetadataConfiguration`, `DeleteBucketMetadataTableConfiguration`,
 `GetBucketMetadataConfiguration`, `GetBucketMetadataTableConfiguration`,
 `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateBucketMetadataInventoryTableConfiguration` and

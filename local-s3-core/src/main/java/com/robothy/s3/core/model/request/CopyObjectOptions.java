@@ -48,6 +48,21 @@ public class CopyObjectOptions {
     REPLACE
   }
 
+  /**
+   * Annotation directive for copy operation, see {@code docs/semantics.md#object-annotations}.
+   */
+  public enum AnnotationDirective {
+    /**
+     * Copy the annotations of the source object (default).
+     */
+    COPY,
+
+    /**
+     * Leave the copy without annotations.
+     */
+    EXCLUDE
+  }
+
   private String sourceBucket;
 
   private String sourceKey;
@@ -85,6 +100,8 @@ public class CopyObjectOptions {
   private TaggingDirective taggingDirective;
 
   private String[][] tagging;
+
+  private AnnotationDirective annotationDirective;
 
   /**
    * The algorithm of the checksum to store the copy with; {@code null} for the one of the source object, if it has
@@ -138,6 +155,10 @@ public class CopyObjectOptions {
 
   public Map<String, String> getUserMetadata() {
     return userMetadata != null ? userMetadata : Collections.emptyMap();
+  }
+
+  public AnnotationDirective getAnnotationDirective() {
+    return annotationDirective != null ? annotationDirective : AnnotationDirective.COPY;
   }
 
   public TaggingDirective getTaggingDirective() {

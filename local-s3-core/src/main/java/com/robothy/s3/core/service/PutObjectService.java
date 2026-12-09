@@ -33,6 +33,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 
 /**
  * Stores objects: a put adds a version to the key, which replaces the virtual version of a bucket whose versioning was
@@ -79,6 +80,11 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         }
         versionedObjectMetadata.setChecksum(ObjectChecksum.fullObject(algorithm, Checksums.encode(content.checksum())));
         options.getTagging().ifPresent(versionedObjectMetadata::setTagging);
+        if (Objects.nonNull(options.getAnnotations()) && !options.getAnnotations().isEmpty()) {
+          // The annotations are shared with the version they were taken from, which replaces its map rather than
+          // changing it; the copy gets a map of its own all the same.
+          versionedObjectMetadata.setAnnotations(new TreeMap<>(options.getAnnotations()));
+        }
         versionedObjectMetadata.setObjectLock(options.getObjectLock());
         versionedObjectMetadata.setCustomerEncryption(options.getCustomerEncryption());
         versionedObjectMetadata.setServerSideEncryption(options.getServerSideEncryption());

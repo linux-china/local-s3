@@ -133,6 +133,22 @@ public class AmzHeaderNames {
   public static final String X_AMZ_TAGGING_DIRECTIVE = "x-amz-tagging-directive";
 
   /**
+   * Whether {@code CopyObject} copies the annotations of the source, {@code COPY} or {@code EXCLUDE}; also sent as a
+   * query parameter of the same name.
+   */
+  public static final String X_AMZ_OBJECT_ANNOTATION_DIRECTIVE = "x-amz-object-annotation-directive";
+
+  /**
+   * The entity tag that the object of an annotation operation must have.
+   */
+  public static final String X_AMZ_OBJECT_IF_MATCH = "x-amz-object-if-match";
+
+  /**
+   * The version of the object that an annotation operation addressed.
+   */
+  public static final String X_AMZ_OBJECT_VERSION_ID = "x-amz-object-version-id";
+
+  /**
    * The prefix for <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingMetadata.html#UserMetadata">user-defined object metadata</a> keys.
    *
    */

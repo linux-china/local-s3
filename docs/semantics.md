@@ -12,6 +12,7 @@ Amazon S3 would refuse.
 - [Range requests](#range-requests)
 - [Versioning](#versioning)
 - [Default checksums](#default-checksums)
+- [Object annotations](#object-annotations)
 - [Entity tags of multipart uploads](#entity-tags-of-multipart-uploads)
 - [Browser form uploads (POST Object)](#browser-form-uploads-post-object)
 - [CORS](#cors)
@@ -307,9 +308,60 @@ A header that isn't a non-negative number answers `400 InvalidArgument`.
 + A copy of the current version of an object onto itself that changes nothing answers `400 InvalidRequest`, like
   Amazon S3. Replacing the metadata or the tags, or setting the storage class, the encryption or the checksum algorithm,
   is a change; a copy of an older version restores that version.
++ `CopyObject` copies the annotations of the source too, unless `x-amz-object-annotation-directive` is `EXCLUDE`; see
+  [object annotations](#object-annotations).
 + A copy gets a checksum of the algorithm that the request names, or else of the algorithm of the source, computed from
   the content. A `COMPOSITE` checksum of a source uploaded in parts becomes the full object checksum of the copy, which
   isn't stored in parts.
+
+## Object annotations
+
+`PutObjectAnnotation`, `GetObjectAnnotation`, `ListObjectAnnotations` and `DeleteObjectAnnotation` attach named
+payloads of UTF-8 text to a version of an object, like
+[Amazon S3 annotations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/annotations-overview.html), e.g. the
+context that an AI agent keeps with an artifact it stored. An annotation is kept with the metadata of its version, so it
+is persisted, copied and deleted with it; a version that holds many large annotations takes their size in the metadata
+store, and, for an `IN_MEMORY` service, in the heap.
+
++ An annotation belongs to one version, which `versionId` addresses like it does for the tags; without one, the current
+  version. A key whose current version is a delete marker answers `404 NoSuchKey`, and naming a delete marker with
+  `versionId` answers `405 MethodNotAllowed`.
++ A name has 1 to 512 bytes of UTF-8, beyond which a put answers `400 AnnotationNameTooLong`. It is made of letters
+  of any language, digits `0`-`9`, `_`, `.` and `-`, and doesn't start with `aws` or `s3` in any case; any other name
+  answers `400 InvalidAnnotationName`, and so does a put or a delete without `annotationName`. Names are case-sensitive.
++ A payload has 1 byte to 1 MiB of UTF-8 text. An empty one answers `400 InvalidRequest`, a larger one
+  `400 EntityTooLarge`, and one that isn't UTF-8 `415 UnsupportedMediaType`.
++ A put replaces the annotation of the same name. A version holds at most 1,000 annotations; a put of a new name to a
+  version that has as many answers `400 AnnotationLimitExceeded`.
++ The `ETag` of an annotation is the MD5 of its payload, and its `Last-Modified` the time it was put. Neither the
+  `ETag` nor the `Last-Modified` of the object changes.
++ An annotation is stored with a checksum of the algorithm that the request names, or `CRC64NVME`, verified against
+  the checksum or the `Content-MD5` that the request sends (`400 BadDigest`). `PutObjectAnnotation` answers it,
+  `GetObjectAnnotation` only with `x-amz-checksum-mode: ENABLED`, and `ListObjectAnnotations` names its algorithm.
+  The algorithms are those of the [default checksums](#default-checksums): `CRC32`, `CRC32C`, `CRC64NVME`, `SHA1` and
+  `SHA256`. `SHA512`, `MD5`, `XXHASH64`, `XXHASH3` and `XXHASH128`, which Amazon S3 offers for annotations, answer
+  `400 InvalidRequest`.
++ `x-amz-object-if-match` of `PutObjectAnnotation` and `DeleteObjectAnnotation` is compared with the `ETag` of the
+  object, not of the annotation, and answers `412 PreconditionFailed` if it differs.
++ `x-amz-server-side-encryption` of `PutObjectAnnotation` and `GetObjectAnnotation` is the encryption of the object, or
+  `AES256` for an object stored without one, like Amazon S3 encrypts its annotations. An object stored with a
+  customer-provided key (SSE-C) can't be annotated: `400 InvalidRequest`.
++ `ListObjectAnnotations` lists the annotations of the version in the order of their names, filtered by
+  `annotation-prefix` and paginated with `max-annotation-results` (1 to 1000, by default 1000) and
+  `continuation-token`, which `NextContinuationToken` answers while annotations are left. A version without annotations
+  answers an empty list. A `max-annotation-results` that isn't a number from 1 to 1000, or a token that LocalS3
+  didn't answer, is `400 InvalidArgument`.
++ `DeleteObjectAnnotation` answers `204` whether or not the version has the annotation. A version that
+  [Object Lock](#object-lock) protects keeps its annotations: a governance mode retention is bypassed with
+  `x-amz-bypass-governance-retention: true`, and a compliance mode retention or a legal hold answers `403 AccessDenied`.
++ The annotations follow their version. A new version starts without any, so an overwrite in a bucket whose
+  versioning was never enabled drops them, and so does an append; a delete marker leaves those of the versions
+  underneath, and deleting a version by its ID deletes its annotations with it. `RenameObject` keeps them.
++ `CopyObject` copies the annotations of the source version, unless `x-amz-object-annotation-directive` (or a query
+  parameter of the same name) is `EXCLUDE`; any value but `COPY` and `EXCLUDE` is `400 InvalidArgument`. A copy stored
+  with a customer-provided key gets none. Like Amazon S3, `UploadPartCopy` doesn't copy them.
++ `x-amz-request-payer` is accepted and ignored, and no `x-amz-replication-status` is answered: nothing is billed or
+  replicated. The annotation table of S3 Metadata isn't offered, see [apis.md](apis.md#known-unimplemented-amazon-s3-apis).
 
 ## Entity tags of multipart uploads
 
@@ -930,6 +982,7 @@ doesn't notify of.
 | `OBJECT_DELETED` | `DeleteObject`, `DeleteObjects`, `RenameObject` (the old key) | `s3:ObjectRemoved:Delete`, `:DeleteMarkerCreated` | `key()`, `versionId()`, `deleteMarker()`; `size()`, `etag()` and `contentType()` are `null`, `userMetadata()` is empty |
 | `OBJECT_DELETED` | `LifecycleExpiration` | `s3:LifecycleExpiration:Delete`, `:DeleteMarkerCreated` | as above, for what an [applied lifecycle rule](#lifecycle-configuration) expired |
 | `OBJECT_TAGGING_PUT`, `OBJECT_TAGGING_DELETED` | `PutObjectTagging`, `DeleteObjectTagging` | `s3:ObjectTagging:Put`, `:Delete` | `key()`, `versionId()`, `size()`, `etag()`, `contentType()`, `userMetadata()` of the version |
+| `OBJECT_ANNOTATION_PUT`, `OBJECT_ANNOTATION_DELETED` | `PutObjectAnnotation`, `DeleteObjectAnnotation` | `s3:ObjectAnnotation:Put`, `:Delete` | `key()`, `versionId()`, `size()`, `etag()`, `contentType()`, `userMetadata()` of the version; a delete of an annotation that the version doesn't have fires nothing |
 | `OBJECT_ACL_PUT` | `PutObjectAcl` | `s3:ObjectAcl:Put` | `key()`, `versionId()`, `size()`, `etag()`, `contentType()`, `userMetadata()` of the version |
 | `MULTIPART_UPLOAD_ABORTED` | `AbortMultipartUpload`, `LifecycleExpiration` | `null` | `key()`, `uploadId()`; fired only if the upload existed |
 

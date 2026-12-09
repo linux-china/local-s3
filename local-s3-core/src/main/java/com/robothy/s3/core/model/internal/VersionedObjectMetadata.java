@@ -4,6 +4,7 @@ import com.robothy.s3.datatypes.AccessControlPolicy;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import lombok.Data;
 
@@ -86,6 +87,12 @@ public class VersionedObjectMetadata {
    * restore is never ongoing, and the content of the version is readable whether or not it was restored.
    */
   private Long restoreExpiryDate;
+
+  /**
+   * The annotations of the version by name; {@code null} if it has none. Replaced rather than changed in place, see
+   * {@linkplain ObjectAnnotation}.
+   */
+  private NavigableMap<String, ObjectAnnotation> annotations;
 
   /**
    * Get object tagging.
