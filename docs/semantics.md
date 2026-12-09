@@ -93,6 +93,11 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
 + A request body is limited to 5 GiB by default (`netty(netty -> netty.maxRequestBodySize(...))`), and its header
   section to 16 KiB (`maxRequestHeaderSize`). A body whose declared `Content-Length` is already too large is rejected with
   `EntityTooLarge` before `100 Continue` is sent, so the client never uploads it.
++ The limit applies to the **decoded content of an `aws-chunked` body**, i.e. its `x-amz-decoded-content-length`, not
+  to the bytes on the wire, which also carry the chunk sizes, chunk signatures and trailer: an AWS SDK uploading over
+  plain HTTP sends `aws-chunked` bodies, and may upload an object exactly as large as the limit. The encoded body may
+  exceed the decoded length by 1/32 plus 64 KiB, which chunks of at least 8 KiB, the minimum of Amazon S3, stay
+  within. An `aws-chunked` body without `x-amz-decoded-content-length` is limited by its encoded length.
 + A single `PutObject` or `UploadPart` may send up to 5 GiB, like Amazon S3 allows. A body larger than 2 GiB is kept
   in its temporary file and read from there, since no memory-mapped buffer holds it; a browser form upload
   (`POST Object`) larger than 2 GiB is rejected with `EntityTooLarge`.

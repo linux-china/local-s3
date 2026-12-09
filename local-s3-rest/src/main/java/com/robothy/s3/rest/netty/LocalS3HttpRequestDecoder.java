@@ -22,6 +22,7 @@ import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
+import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
@@ -143,6 +144,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private final Queue<HttpObject> heldMessages = new ArrayDeque<>();
 
   private long receivedBytes;
+
+  /**
+   * The most bytes the body of the current request may have on the wire.
+   */
+  private long receivedBytesLimit;
 
   private boolean rejected;
 
@@ -292,11 +298,13 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       if (msg instanceof io.netty.handler.codec.http.HttpRequest request) {
         releaseBody(ctx);
         long contentLength = HttpUtil.getContentLength(request, -1L);
-        if (contentLength > maxRequestBodySize) {
+        long decodedLength = awsChunkedDecodedLength(request.headers());
+        receivedBytesLimit = decodedLength < 0 ? maxRequestBodySize : awsChunkedEncodedLimit(decodedLength);
+        if (decodedLength > maxRequestBodySize || contentLength > receivedBytesLimit) {
           rejectTooLarge(ctx);
           return;
         }
-        if (!startRequest(ctx, request, contentLength)) {
+        if (!startRequest(ctx, request, contentLength, decodedLength)) {
           return;
         }
       }
@@ -304,7 +312,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       if (msg instanceof HttpContent content && builder != null) {
         ByteBuf data = content.content();
         receivedBytes += data.readableBytes();
-        if (receivedBytes > maxRequestBodySize) {
+        if (receivedBytes > receivedBytesLimit) {
           rejectTooLarge(ctx);
           return;
         }
@@ -457,7 +465,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * @return {@code false} if the request is rejected.
    */
   private boolean startRequest(ChannelHandlerContext ctx, io.netty.handler.codec.http.HttpRequest request,
-                               long contentLength) {
+                               long contentLength, long decodedLength) {
     // A request may repeat a header. AWS Signature Version 4 signs such a header with its values joined by
     // commas, in the order they were received, so keeping only the last one makes the signature of a request
     // with a repeated signed header mismatch. Each value is trimmed, like the canonical headers of SigV4.
@@ -496,7 +504,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       }
       verifiedHead = head;
       headState = outcome instanceof RequestHeadVerifier.Accepted accepted ? accepted.state() : null;
-      decodedContentLength = awsChunkedDecodedLength(headers);
+      decodedContentLength = decodedLength;
       chunkSignatures = decodedContentLength < 0 ? null : headVerifier.chunkSignatures(head, headState);
     }
 
@@ -521,15 +529,15 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * @return the {@code x-amz-decoded-content-length}; {@code -1} if the body isn't encoded so, or the length is missing
    *     or invalid, which the handler of the request then rejects.
    */
-  private static long awsChunkedDecodedLength(Map<String, String> headers) {
-    String payload = headers.get(AmzHeaderNames.X_AMZ_CONTENT_SHA256);
+  private static long awsChunkedDecodedLength(HttpHeaders headers) {
+    String payload = singleValue(headers, AmzHeaderNames.X_AMZ_CONTENT_SHA256);
     boolean awsChunked = AmzHeaderValues.STREAMING_AWS4_HMAC_SHA_256_PAYLOAD.equals(payload)
         || AmzHeaderValues.STREAMING_AWS4_HMAC_SHA256_PAYLOAD_TRAILER.equals(payload)
         || AmzHeaderValues.STREAMING_UNSIGNED_PAYLOAD.equals(payload)
         || AmzHeaderValues.STREAMING_UNSIGNED_PAYLOAD_TRAILER.equals(payload)
         || AmzHeaderValues.STREAMING_AWS4_ECDSA_P256_SHA256_PAYLOAD.equals(payload)
         || AmzHeaderValues.STREAMING_AWS4_ECDSA_P256_SHA256_PAYLOAD_TRAILER.equals(payload);
-    String length = headers.get(AmzHeaderNames.X_AMZ_DECODED_CONTENT_LENGTH);
+    String length = singleValue(headers, AmzHeaderNames.X_AMZ_DECODED_CONTENT_LENGTH);
     if (!awsChunked || length == null) {
       return -1;
     }
@@ -538,6 +546,25 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     } catch (NumberFormatException _) {
       return -1;
     }
+  }
+
+  /**
+   * The value of a header that is sent once, trimmed; {@code null} if it is missing or repeated, as the joined values
+   * of a repeated header match no value the caller expects.
+   */
+  private static String singleValue(HttpHeaders headers, String name) {
+    List<String> values = headers.getAll(name);
+    return values.size() == 1 ? values.getFirst().trim() : null;
+  }
+
+  /**
+   * The most bytes an {@code aws-chunked} body of {@code decodedLength} bytes may have on the wire, see
+   * {@code docs/semantics.md#request-validation}. The decoder rejects a body whose decoded length differs from the
+   * declared one, so this only bounds the chunk metadata: chunks of 8 KiB, the minimum of Amazon S3, with an ECDSA
+   * signature add about 2%.
+   */
+  private static long awsChunkedEncodedLimit(long decodedLength) {
+    return decodedLength + decodedLength / 32 + 64 * 1024;
   }
 
   private static boolean hasBody(io.netty.handler.codec.http.HttpRequest request, long contentLength) {
@@ -554,9 +581,9 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    */
   private boolean receiveLargeBody(ChannelHandlerContext ctx, boolean put, long contentLength) {
     HeapContent.Writer heapWriter = null;
-    if (heapBodyWriters != null && put && contentLength <= RequestBodyFile.MAX_MAPPED_BYTES) {
-      // An aws-chunked body is decoded as it is received, into its decoded length.
-      long expectedLength = chunkSignatures == null ? contentLength : decodedContentLength;
+    // An aws-chunked body is decoded as it is received, into its decoded length.
+    long expectedLength = chunkSignatures == null ? contentLength : decodedContentLength;
+    if (heapBodyWriters != null && put && expectedLength <= RequestBodyFile.MAX_MAPPED_BYTES) {
       try {
         heapWriter = heapBodyWriters.apply(expectedLength).orElse(null);
       } catch (LocalS3Exception e) {

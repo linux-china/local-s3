@@ -482,6 +482,44 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
     assertRejected(heap, S3ErrorCode.IncompleteBody);
   }
 
+  /**
+   * The limit applies to the decoded content of an aws-chunked body, whose chunk metadata makes it longer on the wire.
+   */
+  @Test
+  void limitsTheDecodedLengthOfAnAwsChunkedBody() throws IOException {
+    for (int threshold : new int[] {64 * 1024, 16}) {
+      EmbeddedChannel limited = new EmbeddedChannel(new LocalS3HttpRequestDecoder(1024, threshold, new XmlMapper()));
+      byte[] content = randomBytes(1024);
+      byte[] encoded = awsChunked(content);
+      assertTrue(encoded.length > 1024);
+      limited.writeInbound(awsChunkedRequest(encoded.length, content.length), last(encoded, 0, encoded.length));
+
+      RouterHttpRequest request = limited.<ReceivedRequest>readInbound().request();
+      ByteBuf body = request.getBody();
+      try {
+        assertArrayEquals(content, bytes(body));
+      } finally {
+        body.release();
+        limited.finishAndReleaseAll();
+      }
+    }
+
+    EmbeddedChannel limited = new EmbeddedChannel(new LocalS3HttpRequestDecoder(1024, 64 * 1024, new XmlMapper()));
+    byte[] encoded = awsChunked(randomBytes(1025));
+    limited.writeInbound(awsChunkedRequest(encoded.length, 1025));
+    assertRejected(limited, S3ErrorCode.EntityTooLarge);
+  }
+
+  /**
+   * The chunk metadata of an aws-chunked body is bounded, too.
+   */
+  @Test
+  void rejectsAnAwsChunkedBodyWhoseChunkMetadataIsTooLarge() {
+    EmbeddedChannel limited = new EmbeddedChannel(new LocalS3HttpRequestDecoder(1024, 64 * 1024, new XmlMapper()));
+    limited.writeInbound(awsChunkedRequest(1024 + 1024 / 32 + 64 * 1024 + 1, 1024));
+    assertRejected(limited, S3ErrorCode.EntityTooLarge);
+  }
+
   private static DefaultHttpRequest awsChunkedRequest(int contentLength, int decodedLength) {
     DefaultHttpRequest request = request(contentLength);
     request.headers()
