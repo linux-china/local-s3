@@ -465,6 +465,25 @@ class IcebergCatalogServiceTest {
   }
 
   @Test
+  void a_purge_keeps_the_data_of_a_table_located_under_it_whose_metadata_is_elsewhere() {
+    catalog.createNamespace(namespaceRequest("db"));
+    catalog.createTable(List.of("db"), IcebergJson.read("""
+        {"name":"outer","schema":%s,"location":"s3://warehouse/db/outer"}""".formatted(SCHEMA)));
+    String inner = catalog.createTable(List.of("db"), IcebergJson.read("""
+        {"name":"inner","schema":%s,"location":"s3://warehouse/db/outer/inner",
+         "properties":{"write.metadata.path":"s3://warehouse/meta/inner"}}""".formatted(SCHEMA)))
+        .path("metadata-location").asString();
+    assertTrue(inner.startsWith("s3://warehouse/meta/inner/"), inner);
+    files.write("s3://warehouse/db/outer/inner/data/part-0.parquet", "inner's data");
+
+    catalog.dropTable(IcebergIdentifier.of(List.of("db"), "outer"), false, true);
+
+    assertFalse(catalog.tableExists(IcebergIdentifier.of(List.of("db"), "outer"), false));
+    assertNotNull(files.read("s3://warehouse/db/outer/inner/data/part-0.parquet"));
+    assertNotNull(files.read(inner));
+  }
+
+  @Test
   void a_purge_follows_a_commit_that_moved_the_table_while_it_was_being_dropped() {
     LocalS3Manager s3Manager = LocalS3Manager.createInMemoryS3Manager();
     s3Manager.bucketService().createBucket("warehouse");

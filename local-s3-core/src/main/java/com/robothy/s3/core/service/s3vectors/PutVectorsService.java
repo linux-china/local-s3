@@ -73,7 +73,7 @@ public interface PutVectorsService extends S3VectorsMetadataAware, S3VectorsStor
     if (key == null || key.trim().isEmpty()) {
       throw invalid("Vector key is required for the vector at position " + position);
     }
-    if (key.length() > MAX_KEY_LENGTH) {
+    if (key.codePointCount(0, key.length()) > MAX_KEY_LENGTH) {
       throw invalid("Vector key at position " + position + " is longer than " + MAX_KEY_LENGTH + " characters");
     }
     if (inputVector.getData() == null || inputVector.getData().getValues() == null) {
