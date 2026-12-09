@@ -320,9 +320,12 @@ A header that isn't a non-negative number answers `400 InvalidArgument`.
 `PutObjectAnnotation`, `GetObjectAnnotation`, `ListObjectAnnotations` and `DeleteObjectAnnotation` attach named
 payloads of UTF-8 text to a version of an object, like
 [Amazon S3 annotations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/annotations-overview.html), e.g. the
-context that an AI agent keeps with an artifact it stored. An annotation is kept with the metadata of its version, so it
-is persisted, copied and deleted with it; a version that holds many large annotations takes their size in the metadata
-store, and, for an `IN_MEMORY` service, in the heap.
+context that an AI agent keeps with an artifact it stored. The payload of an annotation is stored like the content of
+an object, under a content ID of its own, and the metadata of its version keeps only its name, `ETag`, size, checksum,
+time and that ID. So a version that holds many large annotations doesn't make writing or reading its metadata any
+larger, e.g. a `PutObjectTagging` or a `ListObjectsV2`, and the payloads of an `IN_MEMORY` service count against
+`LOCAL_S3_IN_MEMORY_MAX_BYTES`, like the content of objects: a put or a copy that doesn't fit answers
+`507 InsufficientStorage`.
 
 + An annotation belongs to one version, which `versionId` addresses like it does for the tags; without one, the current
   version. A key whose current version is a delete marker answers `404 NoSuchKey`, and naming a delete marker with
@@ -358,7 +361,7 @@ store, and, for an `IN_MEMORY` service, in the heap.
 + The annotations follow their version. A new version starts without any, so an overwrite in a bucket whose
   versioning was never enabled drops them, and so does an append; a delete marker leaves those of the versions
   underneath, and deleting a version by its ID deletes its annotations with it. `RenameObject` keeps them.
-+ `CopyObject` copies the annotations of the source version, unless `x-amz-object-annotation-directive` (or a query
++ `CopyObject` copies the annotations of the source version, payloads included, unless `x-amz-object-annotation-directive` (or a query
   parameter of the same name) is `EXCLUDE`; any value but `COPY` and `EXCLUDE` is `400 InvalidArgument`. A copy stored
   with a customer-provided key gets none. Like Amazon S3, `UploadPartCopy` doesn't copy them.
 + `x-amz-request-payer` is accepted and ignored, and no `x-amz-replication-status` is answered: nothing is billed or

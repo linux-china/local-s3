@@ -12,6 +12,7 @@ import com.robothy.s3.core.storage.LocalS3Store;
 import com.robothy.s3.core.storage.MVStoreBucketMetadataStore;
 import com.robothy.s3.core.storage.MetadataStore;
 import com.robothy.s3.core.util.IdUtils;
+import com.robothy.s3.core.util.ObjectContentUtils;
 import com.robothy.s3.core.util.PathUtils;
 import java.nio.file.Path;
 import java.util.List;
@@ -87,6 +88,9 @@ public class DefaultFileSystemS3MetadataLoader implements FileSystemS3MetadataLo
         // The content of a version completed from a multipart upload is stored in its parts.
         for (ObjectPartMetadata part : version.getValue().getParts().orElse(List.of())) {
           maxId = Math.max(maxId, toId(part.getFileId()));
+        }
+        for (Long annotationFileId : ObjectContentUtils.annotationFileIds(version.getValue())) {
+          maxId = Math.max(maxId, toId(annotationFileId));
         }
       }
     }

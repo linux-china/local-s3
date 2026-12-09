@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.core.exception.InvalidBucketNameException;
 import com.robothy.s3.core.model.internal.BucketChangeScope;
 import com.robothy.s3.core.model.internal.BucketMetadata;
+import com.robothy.s3.core.model.internal.ObjectAnnotation;
 import com.robothy.s3.core.model.internal.ObjectMetadata;
 import com.robothy.s3.core.model.internal.ObjectMetadataRef;
 import com.robothy.s3.core.model.internal.UploadMetadata;
@@ -23,6 +24,8 @@ import com.robothy.s3.core.util.JsonUtils;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import org.h2.mvstore.MVMap;
 import org.junit.jupiter.api.AfterEach;
@@ -288,6 +291,27 @@ class MVStoreBucketMetadataStoreTest {
     bucket.putObjectMetadata("b.txt", new ObjectMetadata("9999", newer));
     store.store("my-bucket", bucket);
     assertEquals(9999L, store.fetch("my-bucket").getMaxId(), "The greatest ID seen is kept.");
+  }
+
+  /**
+   * The payloads of annotations are stored content, so the sweep must count them as referenced, and the ID generator
+   * must not hand their IDs out again.
+   */
+  @Test
+  void countsThePayloadsOfAnnotationsAsReferencedContent() {
+    BucketMetadata bucket = bucket("my-bucket");
+    VersionedObjectMetadata version = new VersionedObjectMetadata();
+    version.setEtag("etag");
+    version.setFileId(5L);
+    version.setAnnotations(new TreeMap<>(Map.of("n", ObjectAnnotation.builder().fileId(88888L).etag("e").build())));
+    bucket.putObjectMetadata("a.txt", new ObjectMetadata("7", version));
+    store.store("my-bucket", bucket);
+
+    assertArrayEquals(new long[] {5L, 88888L}, MVStoreBucketMetadataStore.referencedContentIds(
+        MVStoreBucketMetadataStore.contentReferencingMaps(localS3Store.store()), () -> false));
+    assertEquals(88888L, store.fetch("my-bucket").getMaxId());
+    String json = localS3Store.store().<String, String>openMap("versions/my-bucket").values().iterator().next();
+    assertFalse(json.contains("payload"), json);
   }
 
   /**

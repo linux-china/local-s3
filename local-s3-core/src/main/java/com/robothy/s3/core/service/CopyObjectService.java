@@ -5,17 +5,21 @@ import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.model.answers.CopyObjectAns;
 import com.robothy.s3.core.model.answers.GetObjectAns;
 import com.robothy.s3.core.model.answers.PutObjectAns;
+import com.robothy.s3.core.model.internal.ObjectAnnotation;
 import com.robothy.s3.core.model.internal.SystemMetadata;
 import com.robothy.s3.core.model.request.CopyObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.model.internal.ObjectChecksum;
 import com.robothy.s3.core.model.request.RequestChecksum;
+import com.robothy.s3.core.storage.ContentRetention;
 import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 
 public interface CopyObjectService extends GetObjectService, PutObjectService, LocalS3MetadataApplicable, StorageApplicable {
 
@@ -30,12 +34,32 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
 
   private CopyObjectAns copy(String bucket, String key, CopyObjectOptions options) {
     String srcVersion = options.getSourceVersion().orElse(null);
+    // A version stored with a customer-provided key can't have annotations.
+    boolean copyAnnotations = options.getAnnotationDirective() == CopyObjectOptions.AnnotationDirective.COPY
+        && Objects.isNull(options.getCustomerEncryption());
     // getCopySource read locks the source bucket while the source object is resolved and its conditions are
-    // evaluated; the content is read without the lock.
-    GetObjectAns srcObjectAns = getCopySource(options.getSourceBucket(), options.getSourceKey(), srcVersion, null,
-        options.getSourcePreconditions(), options.getSourceCustomerEncryption());
+    // evaluated; the content is read without the lock. The payloads of its annotations are retained under the same
+    // lock, so that a concurrent delete of the source can't take them away before they are copied.
+    record Source(GetObjectAns ans, ContentRetention annotations) {
+    }
+    Source source = withBucketReadLock(options.getSourceBucket(), () -> {
+      GetObjectAns ans = getCopySource(options.getSourceBucket(), options.getSourceKey(), srcVersion, null,
+          options.getSourcePreconditions(), options.getSourceCustomerEncryption());
+      if (!copyAnnotations || Objects.isNull(ans.getAnnotations()) || ans.getAnnotations().isEmpty()) {
+        return new Source(ans, ContentRetention.NONE);
+      }
+      try {
+        return new Source(ans, storage().retain(ans.getAnnotations().values().stream()
+            .map(ObjectAnnotation::getFileId).filter(Objects::nonNull).toList()).orElse(ContentRetention.NONE));
+      } catch (Throwable e) {
+        closeQuietly(ans.getContent(), e);
+        throw e;
+      }
+    });
+    GetObjectAns srcObjectAns = source.ans();
 
     PutObjectAns putObjectAns;
+    NavigableMap<String, ObjectAnnotation> copiedAnnotations = null;
     try {
       if (srcObjectAns.isDeleteMarker()) {
         throw new LocalS3RequestException(S3ErrorCode.InvalidRequest,
@@ -60,9 +84,10 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
           ? options.getTagging().orElse(null)
           : srcObjectAns.getTagging();
 
-      // A version stored with a customer-provided key can't have annotations.
-      boolean copyAnnotations = options.getAnnotationDirective() == CopyObjectOptions.AnnotationDirective.COPY
-          && Objects.isNull(options.getCustomerEncryption());
+      if (copyAnnotations) {
+        copiedAnnotations = copyAnnotations(srcObjectAns.getAnnotations());
+      }
+      source.annotations().close();
 
       // putObject stores the content before commitPutObject write locks the destination bucket.
       putObjectAns = putObject(bucket, key, PutObjectOptions.builder()
@@ -72,7 +97,7 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
           .size(srcObjectAns.getSize())
           .userMetadata(metadataToUse)
           .tagging(taggingToUse)
-          .annotations(copyAnnotations ? srcObjectAns.getAnnotations() : null)
+          .annotations(copiedAnnotations)
           // Evaluated by commitPutObject, under the write lock of the destination bucket that the copy is added under.
           .preconditions(options.getPreconditions())
           .checksum(copyChecksum(options, srcObjectAns))
@@ -84,6 +109,8 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
       // The content is closed once it is stored; close it if it never got that far, so that the parts of a source
       // stored in parts aren't retained.
       closeQuietly(srcObjectAns.getContent(), e);
+      source.annotations().close();
+      discardAnnotations(copiedAnnotations, e);
       throw e;
     }
 
@@ -97,6 +124,35 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
         .serverSideEncryption(putObjectAns.getServerSideEncryption())
         .expiration(putObjectAns.getExpiration())
         .build();
+  }
+
+  /**
+   * Store the payloads of the annotations of the source again, so that each version owns the payloads it deletes.
+   *
+   * @return the copies, whose payloads the caller deletes if the copy isn't stored; {@code null} if there are none.
+   */
+  private NavigableMap<String, ObjectAnnotation> copyAnnotations(NavigableMap<String, ObjectAnnotation> source) {
+    if (Objects.isNull(source) || source.isEmpty()) {
+      return null;
+    }
+    NavigableMap<String, ObjectAnnotation> copies = new TreeMap<>();
+    try {
+      for (Map.Entry<String, ObjectAnnotation> entry : source.entrySet()) {
+        ObjectAnnotation annotation = entry.getValue();
+        Long fileId = storage().put(storage().getInputStream(annotation.getFileId()));
+        copies.put(entry.getKey(), annotation.toBuilder().fileId(fileId).build());
+      }
+    } catch (Throwable e) {
+      discardAnnotations(copies, e);
+      throw e;
+    }
+    return copies;
+  }
+
+  private void discardAnnotations(NavigableMap<String, ObjectAnnotation> annotations, Throwable cause) {
+    if (Objects.nonNull(annotations)) {
+      annotations.values().forEach(annotation -> discardStoredContent(annotation.getFileId(), cause));
+    }
   }
 
   private static boolean isCopyToItselfWithoutChanges(String bucket, String key, CopyObjectOptions options) {

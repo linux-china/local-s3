@@ -1,5 +1,6 @@
 package com.robothy.s3.core.util;
 
+import com.robothy.s3.core.model.internal.ObjectAnnotation;
 import com.robothy.s3.core.model.internal.ObjectPartMetadata;
 import com.robothy.s3.core.model.internal.VersionedObjectMetadata;
 import com.robothy.s3.core.storage.CompositeInputStream;
@@ -149,14 +150,32 @@ public final class ObjectContentUtils {
   }
 
   /**
-   * Delete the stored content of a version. Nothing is deleted for a delete marker. Content that is being read is
-   * deleted once the last reader of it is done, see {@linkplain Storage#retain(java.util.Collection)}.
+   * The IDs of the stored payloads of the annotations of a version.
+   *
+   * @param version the version.
+   * @return the IDs; empty if the version has no annotations.
+   */
+  public static List<Long> annotationFileIds(VersionedObjectMetadata version) {
+    if (Objects.isNull(version.getAnnotations())) {
+      return List.of();
+    }
+    return version.getAnnotations().values().stream()
+        .map(ObjectAnnotation::getFileId)
+        .filter(Objects::nonNull)
+        .toList();
+  }
+
+  /**
+   * Delete the stored content of a version, and the payloads of its annotations. Nothing is deleted for a delete
+   * marker. Content that is being read is deleted once the last reader of it is done, see
+   * {@linkplain Storage#retain(java.util.Collection)}.
    *
    * @param storage the storage that holds the content.
    * @param version the version whose content is deleted.
    */
   public static void delete(Storage storage, VersionedObjectMetadata version) {
     fileIds(version).forEach(storage::delete);
+    annotationFileIds(version).forEach(storage::delete);
   }
 
   private static void closeQuietly(List<InputStream> streams, Throwable cause) {

@@ -23,7 +23,6 @@ import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -85,7 +84,7 @@ class ObjectAnnotationController {
     ObjectAnnotation annotation = ans.getAnnotation();
     ResponseUtils.addCommonHeaders(response)
         .status(HttpResponseStatus.OK)
-        .write(annotation.getPayload().getBytes(StandardCharsets.UTF_8));
+        .write(ans.getPayload());
     response.putHeader(HttpHeaderNames.CONTENT_TYPE.toString(), "text/plain; charset=utf-8");
     response.putHeader(HttpHeaderNames.LAST_MODIFIED.toString(),
         ResponseUtils.toRfc1123DateTime(annotation.getLastModified()));

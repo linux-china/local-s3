@@ -12,6 +12,7 @@ import com.robothy.s3.core.model.internal.UploadMetadata;
 import com.robothy.s3.core.model.internal.UploadPartMetadata;
 import com.robothy.s3.core.model.internal.VersionedObjectMetadata;
 import com.robothy.s3.core.util.JsonUtils;
+import com.robothy.s3.core.util.ObjectContentUtils;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -562,6 +563,8 @@ public class MVStoreBucketMetadataStore implements MetadataStore<BucketMetadata>
       for (ObjectPartMetadata part : version.getParts().orElse(List.of())) {
         add(part.getFileId());
       }
+      // Payloads of annotations are content as well, which the sweep would otherwise delete as unreferenced.
+      ObjectContentUtils.annotationFileIds(version).forEach(this::add);
     }
 
     void add(Long id) {
@@ -599,6 +602,7 @@ public class MVStoreBucketMetadataStore implements MetadataStore<BucketMetadata>
     for (ObjectPartMetadata part : version.getParts().orElse(List.of())) {
       bucketMetadata.recordMaxId(toId(part.getFileId()));
     }
+    ObjectContentUtils.annotationFileIds(version).forEach(id -> bucketMetadata.recordMaxId(toId(id)));
   }
 
   private static void recordMaxId(BucketMetadata bucketMetadata, String uploadId, UploadMetadata upload) {
