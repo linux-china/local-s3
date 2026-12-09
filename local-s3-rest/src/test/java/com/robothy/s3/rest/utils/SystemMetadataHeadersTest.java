@@ -38,8 +38,10 @@ class SystemMetadataHeadersTest {
   }
 
   @Test
-  void theStandardStorageClassIsNotStoredAndAnUnknownOneIsRejected() {
-    assertNull(SystemMetadataHeaders.fromRequest(request(Map.of("x-amz-storage-class", "STANDARD"), Map.of())));
+  void theStandardStorageClassIsKeptAsNamedAndAnUnknownOneIsRejected() {
+    // Kept, so that the default storage class of the bucket doesn't replace it; the service stores it as none.
+    assertEquals(SystemMetadata.builder().storageClass(StorageClass.STANDARD).build(),
+        SystemMetadataHeaders.fromRequest(request(Map.of("x-amz-storage-class", "STANDARD"), Map.of())));
     LocalS3RequestException exception = assertThrows(LocalS3RequestException.class,
         () -> SystemMetadataHeaders.fromRequest(request(Map.of("x-amz-storage-class", "COLD"), Map.of())));
     assertEquals(S3ErrorCode.InvalidStorageClass, exception.getS3ErrorCode());

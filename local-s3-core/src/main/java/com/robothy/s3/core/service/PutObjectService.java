@@ -13,6 +13,7 @@ import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.model.ObjectExpiration;
 import com.robothy.s3.core.model.answers.PutObjectAns;
 import com.robothy.s3.core.model.internal.BucketMetadata;
+import com.robothy.s3.core.model.internal.SystemMetadata;
 import com.robothy.s3.core.model.internal.ObjectChecksum;
 import com.robothy.s3.core.model.internal.ObjectMetadata;
 import com.robothy.s3.core.model.internal.VersionedObjectMetadata;
@@ -26,6 +27,7 @@ import com.robothy.s3.core.util.IdUtils;
 
 import com.robothy.s3.core.util.S3ObjectUtils;
 import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
+import com.robothy.s3.datatypes.enums.StorageClass;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
@@ -66,7 +68,7 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         VersionedObjectMetadata versionedObjectMetadata = new VersionedObjectMetadata();
         versionedObjectMetadata.setCreationDate(System.currentTimeMillis());
         versionedObjectMetadata.setContentType(options.getContentType());
-        versionedObjectMetadata.setSystemMetadata(options.getSystemMetadata());
+        versionedObjectMetadata.setSystemMetadata(systemMetadataToStore(bucketName, options));
         // The length of the content that was stored, which the length declared by the request may not match.
         versionedObjectMetadata.setSize(content.size());
         if (Objects.nonNull(options.getUserMetadata())) {
@@ -165,7 +167,7 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         version.setCreationDate(System.currentTimeMillis());
         if (Objects.isNull(appendedTo)) {
           version.setContentType(options.getContentType());
-          version.setSystemMetadata(options.getSystemMetadata());
+          version.setSystemMetadata(systemMetadataToStore(bucketName, options));
           if (Objects.nonNull(options.getUserMetadata())) {
             version.setUserMetadata(options.getUserMetadata());
           }
@@ -203,6 +205,16 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         throw e;
       }
     });
+  }
+
+  /**
+   * The default storage class is read without the lock of the bucket, like the content is stored: a write that runs
+   * while it changes may take either one, which a client can't tell from the write having run before or after.
+   */
+  private SystemMetadata systemMetadataToStore(String bucketName, PutObjectOptions options) {
+    StorageClass defaultStorageClass = localS3Metadata().getBucketMetadata(bucketName)
+        .map(BucketMetadata::getDefaultStorageClass).orElse(null);
+    return SystemMetadata.withDefaultStorageClass(options.getSystemMetadata(), defaultStorageClass);
   }
 
   /** {@code null} for no object, or a delete marker. */

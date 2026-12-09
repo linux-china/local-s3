@@ -16,7 +16,7 @@ public interface BucketService extends CreateBucketService, BucketVersioningServ
     BucketAclService, BucketPolicyService, BucketReplicationService,
     BucketEncryptionService, BucketPublicAccessBlockService, BucketPolicyStatusService, BucketCorsService,
     BucketLifecycleService, BucketObjectLockService, BucketNotificationService, BucketStoredConfigurationService,
-    BucketPublicAccessService {
+    BucketPublicAccessService, BucketDefaultStorageClassService {
 
   Bucket deleteBucket(String bucketName);
 

@@ -29,6 +29,12 @@ public class ObjectPartMetadata {
   private int partNumber;
 
   /**
+   * The entity tag that the upload of the part answered, which {@code GetPart} answers; {@code null} for a part of an
+   * upload that a LocalS3 before {@code GetPart} completed.
+   */
+  private String etag;
+
+  /**
    * The number of bytes of the part in the object.
    */
   private long size;

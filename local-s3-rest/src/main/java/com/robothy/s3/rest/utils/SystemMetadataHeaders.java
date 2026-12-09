@@ -70,7 +70,8 @@ public final class SystemMetadataHeaders {
    * Read the system-defined metadata that a request stores an object with.
    *
    * @param request a {@code PutObject}, {@code CreateMultipartUpload} or {@code CopyObject} request.
-   * @return the system-defined metadata of the request; {@code null} if it carries none.
+   * @return the system-defined metadata of the request, whose storage class is {@code null} if the request names none,
+   *     see {@linkplain SystemMetadata#getStorageClass()}; {@code null} if it carries none.
    */
   public static SystemMetadata fromRequest(RouterHttpRequest request) {
     return fromValues(name -> request.header(name).orElse(null));
@@ -90,7 +91,7 @@ public final class SystemMetadataHeaders {
         .contentEncoding(storedContentEncoding(values.apply(Header.CONTENT_ENCODING.headerName)))
         .contentLanguage(values.apply(Header.CONTENT_LANGUAGE.headerName))
         .expires(values.apply(Header.EXPIRES.headerName))
-        .storageClass(storedStorageClass(storageClass(values)))
+        .storageClass(storageClass(values))
         .websiteRedirectLocation(websiteRedirectLocation(values))
         .build();
     return systemMetadata.equals(new SystemMetadata()) ? null : systemMetadata;
@@ -137,13 +138,6 @@ public final class SystemMetadataHeaders {
           "The length of website redirect location cannot exceed 2,048 characters.");
     }
     return value;
-  }
-
-  /**
-   * {@code STANDARD} is stored as no storage class, so that an object stored with it has no system-defined metadata.
-   */
-  private static StorageClass storedStorageClass(StorageClass storageClass) {
-    return storageClass == StorageClass.STANDARD ? null : storageClass;
   }
 
   /**

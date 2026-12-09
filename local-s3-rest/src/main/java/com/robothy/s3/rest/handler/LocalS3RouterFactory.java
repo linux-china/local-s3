@@ -320,6 +320,7 @@ public class LocalS3RouterFactory {
                                    BucketLifecycleController bucketLifecycle,
                                    BucketNotificationController bucketNotification,
                                    BucketStoredConfigurationController storedConfiguration,
+                                   BucketDefaultStorageClassController defaultStorageClass,
                                    ObjectTaggingController objectTagging,
                                    ObjectAnnotationController objectAnnotation,
                                    ObjectLockController objectLock) {
@@ -331,6 +332,7 @@ public class LocalS3RouterFactory {
           new BucketLifecycleController(serviceFactory),
           new BucketNotificationController(serviceFactory),
           new BucketStoredConfigurationController(serviceFactory),
+          new BucketDefaultStorageClassController(serviceFactory),
           new ObjectTaggingController(serviceFactory),
           new ObjectAnnotationController(serviceFactory),
           new ObjectLockController(serviceFactory));
@@ -393,6 +395,8 @@ public class LocalS3RouterFactory {
         .add("GetBucketAnalyticsConfiguration", GET, BUCKET_PATH, has("analytics", "id"),
             shared.storedConfiguration().get(ANALYTICS))
         .add("GetBucketCors", GET, BUCKET_PATH, has("cors"), new GetBucketCorsController(factory))
+        .add("GetBucketDefaultStorageClass", GET, BUCKET_PATH, has("default-storage-class"),
+            shared.defaultStorageClass()::get)
         .add("GetBucketEncryption", GET, BUCKET_PATH, has("encryption"), shared.bucketEncryption()::get)
         .add("GetBucketIntelligentTieringConfiguration", GET, BUCKET_PATH, has("intelligent-tiering", "id"),
             shared.storedConfiguration().get(INTELLIGENT_TIERING))
@@ -483,6 +487,8 @@ public class LocalS3RouterFactory {
         .add("PutBucketAnalyticsConfiguration", PUT, BUCKET_PATH, has("analytics"),
             shared.storedConfiguration().put(ANALYTICS))
         .add("PutBucketCors", PUT, BUCKET_PATH, has("cors"), new PutBucketCorsController(factory))
+        .add("PutBucketDefaultStorageClass", PUT, BUCKET_PATH, has("default-storage-class"),
+            shared.defaultStorageClass()::put)
         .add("PutBucketEncryption", PUT, BUCKET_PATH, has("encryption"), shared.bucketEncryption()::put)
         .add("PutBucketIntelligentTieringConfiguration", PUT, BUCKET_PATH, has("intelligent-tiering"),
             shared.storedConfiguration().put(INTELLIGENT_TIERING))
@@ -510,7 +516,8 @@ public class LocalS3RouterFactory {
 
   /**
    * The operations that read an object, its metadata, its tags or its annotations, i.e. the {@code GET} and
-   * {@code HEAD} requests addressed at one. {@code ListParts} is here as well: it reads the parts of an upload.
+   * {@code HEAD} requests addressed at one. {@code GetPart} and {@code ListParts} are here as well: they read the parts
+   * of an upload.
    */
   private static void objectReadRoutes(Routes routes, ServiceFactory factory, SharedControllers shared) {
     routes
@@ -527,7 +534,8 @@ public class LocalS3RouterFactory {
         .add("HeadObject", HEAD, BUCKET_KEY_PATH, new HeadObjectController(factory))
         .add("ListObjectAnnotations", GET, BUCKET_KEY_PATH, has("annotation").andHasNot("annotationName"),
             shared.objectAnnotation()::list)
-        .add("ListParts", GET, BUCKET_KEY_PATH, has("uploadId"), new ListPartsController(factory));
+        .add("GetPart", GET, BUCKET_KEY_PATH, has("part", "uploadId"), new GetPartController(factory))
+        .add("ListParts", GET, BUCKET_KEY_PATH, has("uploadId").andHasNot("part"), new ListPartsController(factory));
   }
 
   /**

@@ -75,6 +75,11 @@ public class AmzHeaderNames {
    */
   public static final String X_AMZ_MP_PARTS_COUNT = "x-amz-mp-parts-count";
 
+  /**
+   * {@code IN_PROGRESS} or {@code COMPLETED}, the state of the multipart upload whose part {@code GetPart} read.
+   */
+  public static final String X_AMZ_MULTIPART_UPLOAD_STATUS = "x-amz-multipart-upload-status";
+
   public static final String X_AMZN_ERRORTYPE = "x-amzn-errortype";
 
   /**

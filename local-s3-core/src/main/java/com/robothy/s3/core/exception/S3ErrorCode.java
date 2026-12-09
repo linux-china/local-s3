@@ -86,6 +86,7 @@ public enum S3ErrorCode {
   NoSuchObjectLockConfiguration("NoSuchObjectLockConfiguration", 404, "The specified object does not have a ObjectLock configuration."),
   NoSuchKey("NoSuchKey", 404, "The specified key does not exist."),
   NoSuchLifecycleConfiguration("NoSuchLifecycleConfiguration", 404, "The lifecycle configuration does not exist."),
+  NoSuchPart("NoSuchPart", 404, "The specified part does not exist. The part might not have been uploaded, or the completed upload might not include it."),
   NoSuchUpload("NoSuchUpload", 404, "The specified multipart upload does not exist. The upload ID might be invalid, or the multipart upload might have been aborted or completed."),
   NoSuchWebsiteConfiguration("NoSuchWebsiteConfiguration", 404, "The specified bucket does not have a website configuration"),
   NoSuchVersion("NoSuchVersion", 404, "Indicates that the version ID specified in the request does not match an existing version."),

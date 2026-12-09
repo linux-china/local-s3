@@ -50,9 +50,11 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
       boolean replaceMetadata = options.getMetadataDirective() == CopyObjectOptions.MetadataDirective.REPLACE;
       Map<String, String> metadataToUse = replaceMetadata ? options.getUserMetadata() : srcObjectAns.getUserMetadata();
       String contentTypeToUse = replaceMetadata ? options.getContentType() : srcObjectAns.getContentType();
-      SystemMetadata systemMetadataToUse = SystemMetadata.withWebsiteRedirectLocation(
-          SystemMetadata.withStorageClass(replaceMetadata ? options.getSystemMetadata()
-              : srcObjectAns.getSystemMetadata(), options.getStorageClass()), options.getWebsiteRedirectLocation());
+      // The storage class of the source is never copied; a request that names none takes the default storage class
+      // of the destination bucket, which putObject applies.
+      SystemMetadata systemMetadataToUse = SystemMetadata.withRequestedStorageClass(
+          SystemMetadata.withWebsiteRedirectLocation(replaceMetadata ? options.getSystemMetadata()
+              : srcObjectAns.getSystemMetadata(), options.getWebsiteRedirectLocation()), options.getStorageClass());
 
       String[][] taggingToUse = options.getTaggingDirective() == CopyObjectOptions.TaggingDirective.REPLACE
           ? options.getTagging().orElse(null)

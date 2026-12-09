@@ -304,7 +304,8 @@ A header that isn't a non-negative number answers `400 InvalidArgument`.
 + `CopyObject` copies the metadata, the content type and the tags of the source, unless `x-amz-metadata-directive` or
   `x-amz-tagging-directive` is `REPLACE`, which takes those of the request. The storage class, the website redirect
   location, the Object Lock settings and the encryption of the source are never copied: the copy has the ones of the
-  request, like Amazon S3.
+  request, like Amazon S3. A copy that names no storage class has the
+  [default storage class](#default-storage-class) of the destination bucket.
 + A copy of the current version of an object onto itself that changes nothing answers `400 InvalidRequest`, like
   Amazon S3. Replacing the metadata or the tags, or setting the storage class, the encryption or the checksum algorithm,
   is a change; a copy of an older version restores that version.
@@ -408,6 +409,33 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   marker beyond the last part an empty list, like Amazon S3.
 + `ListMultipartUploads` answers at most 1000 uploads: a larger `max-uploads` is capped, and answered as 1000 in
   `MaxUploads`, rather than rejected, like Amazon S3; one that isn't a non-negative integer answers `400 InvalidArgument`.
+
+## Reading a part of an upload
+
+`GetPart`, i.e. `GET /{Key}?part&partNumber=N&uploadId=ID`, reads one part of a multipart upload, whether the upload
+is in progress or completed, unlike `GetObject` with a `partNumber`, which [reads a part](#reading-a-part) of an object:
+
++ The part is the one uploaded with that part number. The parts of a completed upload are the ones that
+  `CompleteMultipartUpload` named, found by their part number too, so a completed upload with gaps in its part numbers
+  is readable, which Amazon S3 doesn't support.
++ The whole part answers `200`, a `Range` within the part `206` with a `Content-Range` of the part, e.g.
+  `bytes 0-9/5242880`; a range the part can't satisfy, or a `Range` of an empty part, answers `416 InvalidRange`.
++ It answers the `ETag` of the part, `x-amz-multipart-upload-status` `IN_PROGRESS` or `COMPLETED`, the storage class
+  and server-side encryption of the upload, and the `x-amz-version-id` of the object that a completed upload stored.
+  With `x-amz-checksum-mode: ENABLED` it answers the checksum that the part was uploaded with, if any, like `ListParts`;
+  a read of a `Range` answers none.
+  A part of an upload completed by a LocalS3 before GetPart has no entity tag to answer, and an upload completed by a
+  LocalS3 before 2.5, which kept no parts, answers `404 NoSuchPart`.
++ An upload ID that names no upload in progress, and no version of the key that an upload completed, answers
+  `404 NoSuchUpload`: the upload was aborted, or the version it stored was deleted or overwritten without versioning.
+  A version under a delete marker is still read. A part number that wasn't uploaded, or that the completion didn't
+  name, answers `404 NoSuchPart`.
++ An upload completed into a `GLACIER`, `DEEP_ARCHIVE` or `INTELLIGENT_TIERING` object answers
+  `403 InvalidObjectState`, like Amazon S3, although `GetObject` reads such an object without a restore. An upload
+  encrypted with a customer-provided key (SSE-C) answers `400 InvalidRequest`, and an `x-amz-server-side-encryption`
+  header `400 InvalidArgument`, as for `GetObject`.
++ Amazon S3 reads only the parts of uploads initiated after 2026-11-29; LocalS3 reads the parts of any upload it
+  holds.
 
 ## Browser form uploads (POST Object)
 
@@ -808,6 +836,27 @@ runs against LocalS3:
   `x-amz-optional-object-attributes: RestoreStatus`, like Amazon S3; any other attribute answers `400 InvalidArgument`.
 + An object of any other storage class, including `GLACIER_IR` and `INTELLIGENT_TIERING`, answers
   `403 InvalidObjectState`, and a delete marker `405 MethodNotAllowed`.
+
+### Default storage class
+
+`PutBucketDefaultStorageClass` (`PUT /<bucket>?default-storage-class`) sets the storage class of the objects written to
+the bucket without an `x-amz-storage-class` header, and `GetBucketDefaultStorageClass` answers it, like Amazon S3:
+
+```xml
+<DefaultStorageClassConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <DefaultStorageClass>INTELLIGENT_TIERING</DefaultStorageClass>
+</DefaultStorageClassConfiguration>
+```
+
++ The default storage class is `STANDARD` or `INTELLIGENT_TIERING`. Another storage class answers
+  `400 InvalidStorageClass`, and a configuration without `DefaultStorageClass` `400 MalformedXML`.
++ A bucket that was never configured answers `STANDARD`. There is no delete: putting `STANDARD` reverts the bucket.
++ `PutObject`, `PostObject`, `CopyObject` and `CreateMultipartUpload` that name no storage class store the object with
+  the default storage class of the bucket; one that names a storage class, `STANDARD` included, keeps it. A copy takes
+  the default of the destination bucket, never the storage class of the source.
++ The default applies to what is written after it is set. An object already in the bucket keeps its storage class, and
+  so does a multipart upload: it takes the default when it is created, not when it is completed.
++ Like any storage class, it is only answered: an `INTELLIGENT_TIERING` object is kept and read like a `STANDARD` one.
 
 ## Appends and renames
 
