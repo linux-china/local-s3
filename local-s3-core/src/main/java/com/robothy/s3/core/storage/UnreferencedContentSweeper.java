@@ -88,7 +88,7 @@ final class UnreferencedContentSweeper {
     try {
       this.snapshot = MVStoreBucketMetadataStore.contentReferencingMaps(store);
     } catch (RuntimeException e) {
-      store.deregisterVersionUsage(snapshotUsage);
+      releaseVersionUsage(store, snapshotUsage);
       throw e;
     }
     this.thread = new Thread(this::run, THREAD_NAME);
@@ -114,7 +114,7 @@ final class UnreferencedContentSweeper {
       return sweeper;
     } catch (RuntimeException | OutOfMemoryError e) {
       if (sweeper != null) {
-        sweeper.store.deregisterVersionUsage(sweeper.snapshotUsage);
+        releaseVersionUsage(sweeper.store, sweeper.snapshotUsage);
       }
       log.warn("Failed to start deleting the unreferenced content files of {}; they are kept.", dataDirectory, e);
       return null;
@@ -188,7 +188,32 @@ final class UnreferencedContentSweeper {
         log.warn("Failed to delete the unreferenced content files of {}; they are kept.", contentDirectory, e);
       }
     } finally {
-      store.deregisterVersionUsage(snapshotUsage);
+      releaseVersionUsage(store, snapshotUsage);
+    }
+  }
+
+  /**
+   * Release a usage of a version of a store, and drop the versions that nothing uses anymore.
+   *
+   * <p>Why under the lock of the store: {@linkplain MVStore#deregisterVersionUsage(MVStore.TxCounter)} drops them only
+   * if it gets that lock at once, so released while a commit runs, they stay until a commit that changes something; a
+   * store closed before such a commit fails the assertion that no old version is kept ({@code -ea}, on in tests).
+   */
+  static void releaseVersionUsage(MVStore store, MVStore.TxCounter usage) {
+    boolean[] released = {false};
+    try {
+      if (!store.isClosed()) {
+        store.executeFilestoreOperation(() -> {
+          released[0] = true;
+          store.deregisterVersionUsage(usage);
+        });
+      }
+    } catch (RuntimeException e) {
+      log.debug("Released a version of the store without its lock.", e);
+    } finally {
+      if (!released[0]) {
+        store.deregisterVersionUsage(usage);
+      }
     }
   }
 
