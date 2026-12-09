@@ -363,6 +363,8 @@ larger, e.g. a `PutObjectTagging` or a `ListObjectsV2`, and the payloads of an `
 + `DeleteObjectAnnotation` answers `204` whether or not the version has the annotation. A version that
   [Object Lock](#object-lock) protects keeps its annotations: a governance mode retention is bypassed with
   `x-amz-bypass-governance-retention: true`, and a compliance mode retention or a legal hold answers `403 AccessDenied`.
+  A put isn't held back by Object Lock, as in Amazon S3, whose `PutObjectAnnotation` has no header to bypass it: it
+  adds annotations to a protected version and replaces those of the same name.
 + The annotations follow their version. A new version starts without any, so an overwrite in a bucket whose
   versioning was never enabled drops them, and so does an append; a delete marker leaves those of the versions
   underneath, and deleting a version by its ID deletes its annotations with it. `RenameObject` keeps them.
