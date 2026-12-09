@@ -38,7 +38,7 @@ class BucketStoredConfigurationController {
       String bucketName = RequestAssertions.assertBucketNameProvided(request);
       String configuration;
       try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-        configuration = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        configuration = new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8);
       }
       configurationService.putBucketConfiguration(bucketName, type, configuration);
       ResponseUtils.addCommonHeaders(response)
@@ -71,7 +71,7 @@ class BucketStoredConfigurationController {
       String bucketName = RequestAssertions.assertBucketNameProvided(request);
       String configuration;
       try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-        configuration = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        configuration = new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8);
       }
       configurationService.putBucketConfiguration(bucketName, type, request.parameter("id").orElse(null),
           configuration);

@@ -18,6 +18,7 @@ import com.robothy.s3.rest.netty.RequestBodies;
 import com.robothy.s3.rest.netty.ReceivedRequest;
 import com.robothy.s3.rest.netty.RequestHeadVerifier;
 import com.robothy.s3.rest.utils.ErrorResponses;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.SigV4Requests;
 import com.robothy.s3.rest.utils.VirtualHostParser;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -386,6 +387,10 @@ class LocalS3Router extends AbstractRouter implements RequestHeadVerifier {
       return new RequestHeadVerifier.Rejection(S3ErrorCode.EntityTooLarge,
           "The annotation payload exceeds " + ObjectAnnotationService.MAX_PAYLOAD_BYTES + " bytes.");
     }
+    if (declaresTooLargeConfiguration(head)) {
+      LocalS3RequestException error = RequestUtils.configurationBodyTooLarge();
+      return new RequestHeadVerifier.Rejection(error.getS3ErrorCode(), error.getMessage());
+    }
     // The credentials of a form upload are fields of its body, so it can only be verified once the body is received.
     // An STS or KMS request is small, and verified once it is received, so that a rejection is answered in the error
     // format of that service.
@@ -404,6 +409,16 @@ class LocalS3Router extends AbstractRouter implements RequestHeadVerifier {
       return new RequestHeadVerifier.Rejection(result.errorCode(), result.message());
     }
     return new RequestHeadVerifier.Accepted(verification.verifiedHead());
+  }
+
+  /**
+   * Whether the head of a request is of an operation that sets a configuration, e.g. {@code PutBucketPolicy}, and
+   * declares a body larger than one may have, so that a body sent there by mistake, e.g. an object, isn't received.
+   */
+  private static boolean declaresTooLargeConfiguration(RouterHttpRequest head) {
+    return (HttpMethod.PUT.equals(head.getMethod()) || HttpMethod.POST.equals(head.getMethod()))
+        && S3Subresources.anyConfiguration(head.getParams())
+        && RequestUtils.declaredContentLength(head).orElse(0) > RequestUtils.MAX_CONFIGURATION_BODY_BYTES;
   }
 
   @Override

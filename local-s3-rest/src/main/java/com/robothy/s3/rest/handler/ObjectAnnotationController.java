@@ -87,15 +87,7 @@ class ObjectAnnotationController {
     if (!HttpMethod.PUT.equals(head.getMethod()) || head.parameter("annotation").isEmpty()) {
       return false;
     }
-    boolean awsChunked = head.header(AmzHeaderNames.X_AMZ_CONTENT_SHA256).orElse("").trim().startsWith("STREAMING-");
-    String length = head.header(awsChunked ? AmzHeaderNames.X_AMZ_DECODED_CONTENT_LENGTH
-        : HttpHeaderNames.CONTENT_LENGTH.toString()).orElse(null);
-    try {
-      return Objects.nonNull(length) && Long.parseLong(length.trim()) > ObjectAnnotationService.MAX_PAYLOAD_BYTES;
-    } catch (NumberFormatException _) {
-      // An invalid length is rejected where the request is decoded or handled.
-      return false;
-    }
+    return RequestUtils.declaredContentLength(head).orElse(0) > ObjectAnnotationService.MAX_PAYLOAD_BYTES;
   }
 
   void get(RouterHttpRequest request, RouterHttpResponse response) {

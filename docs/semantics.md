@@ -98,6 +98,16 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   plain HTTP sends `aws-chunked` bodies, and may upload an object exactly as large as the limit. The encoded body may
   exceed the decoded length by 1/32 plus 64 KiB, which chunks of at least 8 KiB, the minimum of Amazon S3, stay
   within. An `aws-chunked` body without `x-amz-decoded-content-length` is limited by its encoded length.
++ The body of a request that sets a configuration is limited to **1 MiB**, far above what Amazon S3 accepts, e.g. a
+  20 KB bucket policy or 1000 lifecycle rules: `CreateBucket`, `PutBucketPolicy`, `PutBucketLifecycleConfiguration`,
+  `PutBucketReplication`, `PutBucketNotificationConfiguration`, `PutBucketEncryption`, `PutBucketCors`,
+  `PutBucketTagging`, `PutBucketVersioning`, `PutBucketAcl`, `PutPublicAccessBlock`, `PutObjectLockConfiguration`,
+  `PutBucketDefaultStorageClass`, the [stored configurations](#stored-not-applied), `PutObjectAcl`,
+  `PutObjectTagging`, `PutObjectRetention`, `PutObjectLegalHold` and `RestoreObject`. A larger body is rejected with
+  `400 EntityTooLarge`, so that a body sent there by mistake, e.g. an object `PUT` to `?policy`, isn't read into
+  memory. One that declares its length, its `Content-Length` or the `x-amz-decoded-content-length` of an
+  `aws-chunked` body, is rejected before `100 Continue` is sent, so the client never uploads it. Object annotations
+  have a limit of their own, see [Object annotations](#object-annotations).
 + A single `PutObject` or `UploadPart` may send up to 5 GiB, like Amazon S3 allows. A body larger than 2 GiB is kept
   in its temporary file and read from there, since no memory-mapped buffer holds it; a browser form upload
   (`POST Object`) larger than 2 GiB is rejected with `EntityTooLarge`.

@@ -6,6 +6,7 @@ import com.robothy.s3.core.service.BucketReplicationService;
 import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.rest.assertions.RequestAssertions;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.netty.RequestBodies;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -25,7 +26,7 @@ public class BucketReplicationController {
   public void put(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     try(InputStream in = RequestBodies.inputStream(request.getBody())) {
-      String replication = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      String replication = new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8);
       replicationService.putBucketReplication(bucketName, replication);
     }
 

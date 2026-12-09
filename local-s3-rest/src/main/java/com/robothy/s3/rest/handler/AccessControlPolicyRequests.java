@@ -9,6 +9,7 @@ import com.robothy.s3.datatypes.Grant;
 import com.robothy.s3.datatypes.Grantee;
 import com.robothy.s3.datatypes.Owner;
 import com.robothy.s3.rest.netty.RequestBodies;
+import com.robothy.s3.rest.utils.RequestUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -215,7 +216,7 @@ final class AccessControlPolicyRequests {
 
   private static AccessControlPolicy body(RouterHttpRequest request, XmlMapper xmlMapper) {
     try (InputStream in = RequestBodies.inputStream(request.getBody())) {
-      AccessControlPolicy acl = xmlMapper.readValue(in, AccessControlPolicy.class);
+      AccessControlPolicy acl = xmlMapper.readValue(RequestUtils.readConfigurationBody(in), AccessControlPolicy.class);
       if (Objects.isNull(acl)) {
         throw new LocalS3RequestException(S3ErrorCode.MalformedACLError);
       }

@@ -15,6 +15,7 @@ import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.core.storage.LocalS3Store;
 import com.robothy.s3.core.storage.PersistencePolicy;
 import com.robothy.s3.rest.bootstrap.LocalS3Mode;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.BindException;
 import java.net.InetAddress;
@@ -32,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -275,6 +277,56 @@ class LocalS3Test {
           + "Expect: 100-continue\r\n\r\n");
       assertTrue(chunked.startsWith("HTTP/1.1 400"), chunked);
       assertTrue(chunked.contains("<Code>EntityTooLarge</Code>"), chunked);
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
+  void rejectsAConfigurationThatDeclaresALargerBodyBeforeItIsSent() throws Exception {
+    LocalS3 localS3 = LocalS3.builder().port(-1).buckets("configured").build();
+    localS3.start();
+    try {
+      // No body follows: the head alone is answered, instead of 100 Continue.
+      String policy = sendRawRequest(localS3.getPort(), "PUT /configured?policy HTTP/1.1\r\n"
+          + "Host: 127.0.0.1\r\n"
+          + "Content-Length: " + (1024 * 1024 + 1) + "\r\n"
+          + "Expect: 100-continue\r\n\r\n");
+      assertTrue(policy.startsWith("HTTP/1.1 400"), policy);
+      assertTrue(policy.contains("<Code>EntityTooLarge</Code>"), policy);
+
+      String tagging = sendRawRequest(localS3.getPort(), "PUT /configured/k?tagging HTTP/1.1\r\n"
+          + "Host: 127.0.0.1\r\n"
+          + "x-amz-content-sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER\r\n"
+          + "x-amz-decoded-content-length: " + (1024 * 1024 + 1) + "\r\n"
+          + "Content-Length: " + (2 * 1024 * 1024) + "\r\n"
+          + "Expect: 100-continue\r\n\r\n");
+      assertTrue(tagging.startsWith("HTTP/1.1 400"), tagging);
+      assertTrue(tagging.contains("<Code>EntityTooLarge</Code>"), tagging);
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
+  void rejectsAConfigurationOfUndeclaredLengthThatIsTooLarge() throws Exception {
+    LocalS3 localS3 = LocalS3.builder().port(-1).buckets("configured").build();
+    localS3.start();
+    try {
+      HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+      String baseUrl = "http://127.0.0.1:" + localS3.getPort();
+      byte[] body = new byte[1024 * 1024 + 1];
+      Arrays.fill(body, (byte) ' ');
+      for (String subresource : List.of("policy", "lifecycle", "cors", "logging")) {
+        // A body published from a stream is sent with Transfer-Encoding: chunked, so its length is undeclared.
+        HttpResponse<String> response = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/configured?" + subresource))
+                .PUT(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(body)))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, response.statusCode(), subresource + ": " + response.body());
+        assertTrue(response.body().contains("<Code>EntityTooLarge</Code>"), subresource + ": " + response.body());
+      }
     } finally {
       localS3.shutdown();
     }

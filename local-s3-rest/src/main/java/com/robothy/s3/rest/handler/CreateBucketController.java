@@ -11,6 +11,7 @@ import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.constants.LocalS3Constants;
 import com.robothy.s3.rest.service.BucketNameValidator;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.netty.RequestBodies;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -38,12 +39,14 @@ class CreateBucketController extends BucketHttpRequestHandler {
 
   @Override
   public void handle(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
-    InputStream inputStream = RequestBodies.inputStream(request.getBody());
-
     String locationConstraint = LocalS3Constants.DEFAULT_LOCATION_CONSTRAINT;
     Collection<Map<String, String>> tagging = null;
     if (RequestBodies.length(request.getBody()) != 0) {
-      CreateBucketConfiguration createBucketConfig = xmlMapper.readValue(inputStream, CreateBucketConfiguration.class);
+      CreateBucketConfiguration createBucketConfig;
+      try (InputStream in = RequestBodies.inputStream(request.getBody())) {
+        createBucketConfig =
+            xmlMapper.readValue(RequestUtils.readConfigurationBody(in), CreateBucketConfiguration.class);
+      }
       locationConstraint = createBucketConfig.getLocationConstraint();
       if (createBucketConfig.getTags() != null && !createBucketConfig.getTags().isEmpty()) {
         Map<String, String> tags = new LinkedHashMap<>();

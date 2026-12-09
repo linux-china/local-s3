@@ -34,7 +34,7 @@ class RestoreObjectController implements RouterHttpRequestHandler {
     String key = RequestAssertions.assertObjectKeyProvided(request);
     String restoreRequest;
     try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-      restoreRequest = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      restoreRequest = new String(RequestUtils.readConfigurationBody(in), StandardCharsets.UTF_8);
     }
     XmlConfigurations.assertWellFormed(restoreRequest, "RestoreRequest");
     int days = XmlConfigurations.childText(restoreRequest, "Days")
