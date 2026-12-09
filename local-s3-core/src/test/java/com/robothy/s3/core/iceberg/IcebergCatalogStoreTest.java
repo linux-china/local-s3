@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.robothy.s3.core.storage.LocalS3Store;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 import org.h2.mvstore.MVMap;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +32,7 @@ class IcebergCatalogStoreTest {
       IcebergCatalogStore store = storeWithNamespace(localS3Store);
       IcebergTableRecord read = record("s3://warehouse/db/orders/metadata/00000.metadata.json");
       assertTrue(store.putTableIfAbsent(read));
-      IcebergTableRecord committed = read.committed("s3://warehouse/db/orders/metadata/00001.metadata.json");
+      IcebergTableRecord committed = read.committed("s3://warehouse/db/orders/metadata/00001.metadata.json", null);
       assertTrue(store.replaceTable(read, committed));
 
       assertFalse(store.removeTable(read), "The commit that landed after the read must not be removed.");
@@ -55,10 +57,10 @@ class IcebergCatalogStoreTest {
 
       IcebergTableRecord read = store.getTable(ORDERS);
       assertEquals(created, read);
-      IcebergTableRecord committed = read.committed("s3://warehouse/db/orders/metadata/00001.metadata.json");
+      IcebergTableRecord committed = read.committed("s3://warehouse/db/orders/metadata/00001.metadata.json", null);
       assertTrue(store.replaceTable(read, committed));
       assertEquals(committed, store.getTable(ORDERS));
-      assertFalse(store.replaceTable(read, read.committed("s3://warehouse/db/orders/metadata/00002.metadata.json")));
+      assertFalse(store.replaceTable(read, read.committed("s3://warehouse/db/orders/metadata/00002.metadata.json", null)));
     }
   }
 
@@ -198,8 +200,42 @@ class IcebergCatalogStoreTest {
           () -> store.putNamespaceIfAbsent(new IcebergNamespaceRecord(ORDERS.namespace(), Map.of())));
       assertThrows(IcebergCatalogException.class,
           () -> store.putTableIfAbsent(new IcebergTableRecord(List.of(), "orders", false,
-              "s3://warehouse/orders/metadata/00000.metadata.json", null, 0)));
+              "s3://warehouse/orders/metadata/00000.metadata.json", null, 0, null)));
       assertEquals(0, store.size());
+    }
+  }
+
+  @Test
+  void a_table_that_keeps_its_location_is_found_under_it_without_reading_its_metadata() {
+    try (LocalS3Store localS3Store = LocalS3Store.inMemory()) {
+      IcebergCatalogStore store = storeWithNamespace(localS3Store);
+      assertTrue(store.putTableIfAbsent(new IcebergTableRecord(ORDERS.namespace(), ORDERS.name(), false,
+          "s3://metadata/orders/00000.metadata.json", null, 0, "s3://warehouse/db/orders/")));
+      Function<IcebergTableRecord, String> unread = record -> {
+        throw new AssertionError("The metadata of " + record.identifier() + " must not be read.");
+      };
+
+      assertTrue(store.anyTableUnder("s3://warehouse/db/orders", unread));
+      assertTrue(store.anyTableUnder("s3://warehouse/db", unread));
+      assertFalse(store.anyTableUnder("s3://warehouse/db/order", unread));
+      assertFalse(store.anyTableUnder("s3://warehouse/db/orders/data", unread));
+    }
+  }
+
+  @Test
+  void a_table_stored_without_its_location_is_found_by_reading_its_metadata() {
+    try (LocalS3Store localS3Store = LocalS3Store.inMemory()) {
+      IcebergCatalogStore store = storeWithNamespace(localS3Store);
+      assertTrue(store.putTableIfAbsent(record("s3://metadata/orders/00000.metadata.json")));
+      List<IcebergIdentifier> read = new ArrayList<>();
+      Function<IcebergTableRecord, String> metadata = record -> {
+        read.add(record.identifier());
+        return "s3://warehouse/db/orders";
+      };
+
+      assertTrue(store.anyTableUnder("s3://warehouse/db/orders", metadata));
+      assertFalse(store.anyTableUnder("s3://warehouse/db/other", metadata));
+      assertEquals(List.of(ORDERS, ORDERS), read);
     }
   }
 
@@ -210,7 +246,7 @@ class IcebergCatalogStoreTest {
   }
 
   private static IcebergTableRecord record(String metadataLocation) {
-    return new IcebergTableRecord(ORDERS.namespace(), ORDERS.name(), false, metadataLocation, null, 0);
+    return new IcebergTableRecord(ORDERS.namespace(), ORDERS.name(), false, metadataLocation, null, 0, null);
   }
 
 }
