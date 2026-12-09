@@ -15,12 +15,12 @@ import java.util.Set;
 final class S3Subresources {
 
   static final Set<String> NAMES = Set.of(
-      "abac", "accelerate", "acl", "analytics", "annotation", "attributes", "cors", "delete", "encryption",
-      "intelligent-tiering", "inventory", "legal-hold", "lifecycle", "location", "logging", "metadataAnnotationTable",
-      "metadataConfiguration", "metadataInventoryTable", "metadataJournalTable", "metadataTable", "metrics",
-      "notification", "object-lock", "ownershipControls", "policy", "policyStatus", "publicAccessBlock",
-      "renameObject", "replication", "requestPayment", "restore", "retention", "select", "session", "tagging",
-      "torrent", "uploadId", "uploads", "versioning", "versions", "website");
+      "abac", "accelerate", "acl", "analytics", "annotation", "attributes", "cors", "default-storage-class", "delete",
+      "encryption", "intelligent-tiering", "inventory", "legal-hold", "lifecycle", "location", "logging",
+      "metadataAnnotationTable", "metadataConfiguration", "metadataInventoryTable", "metadataJournalTable",
+      "metadataTable", "metrics", "notification", "object-lock", "ownershipControls", "policy", "policyStatus",
+      "publicAccessBlock", "renameObject", "replication", "requestPayment", "restore", "retention", "select", "session",
+      "tagging", "torrent", "uploadId", "uploads", "versioning", "versions", "website");
 
   private S3Subresources() {
   }

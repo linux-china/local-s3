@@ -14,6 +14,7 @@ import com.robothy.s3.core.util.ObjectKeys;
 import com.robothy.s3.datatypes.AccessControlPolicy;
 import com.robothy.s3.datatypes.CORSConfiguration;
 import com.robothy.s3.datatypes.PublicAccessBlockConfiguration;
+import com.robothy.s3.datatypes.enums.StorageClass;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -122,6 +123,12 @@ public class BucketMetadata {
    * device, so a delete never needs one.
    */
   private Boolean mfaDeleteEnabled;
+
+  /**
+   * The storage class of the objects written to the bucket without one; {@code null} for {@code STANDARD}, which a
+   * bucket that was never configured has. See {@code docs/semantics.md#default-storage-class}.
+   */
+  private StorageClass defaultStorageClass;
 
   private String bucketName;
 
@@ -567,8 +574,9 @@ public class BucketMetadata {
      * The settings of the bucket, which the services replace rather than change in place, except for the two maps of
      * configurations, which are copied.
      */
-    private final Settings settings = new Settings(creationDate, region, versioningEnabled, mfaDeleteEnabled, tagging,
-        acl, policy, replication, encryption, publicAccessBlock, cors, lifecycle, notification,
+    private final Settings settings = new Settings(creationDate, region, versioningEnabled, mfaDeleteEnabled,
+        defaultStorageClass, tagging, acl, policy, replication, encryption, publicAccessBlock, cors, lifecycle,
+        notification,
         new HashMap<>(storedConfigurations), copyOf(identifiedConfigurations), objectLock, maxId);
 
     private Undo() {
@@ -643,6 +651,7 @@ public class BucketMetadata {
     region = settings.region();
     versioningEnabled = settings.versioningEnabled();
     mfaDeleteEnabled = settings.mfaDeleteEnabled();
+    defaultStorageClass = settings.defaultStorageClass();
     tagging = settings.tagging();
     acl = settings.acl();
     policy = settings.policy();
@@ -666,10 +675,10 @@ public class BucketMetadata {
   }
 
   private record Settings(long creationDate, String region, Boolean versioningEnabled, Boolean mfaDeleteEnabled,
-                          Collection<Map<String, String>> tagging, AccessControlPolicy acl, String policy,
-                          String replication, String encryption, PublicAccessBlockConfiguration publicAccessBlock,
-                          CORSConfiguration cors, BucketLifecycleConfiguration lifecycle, String notification,
-                          Map<String, String> storedConfigurations,
+                          StorageClass defaultStorageClass, Collection<Map<String, String>> tagging,
+                          AccessControlPolicy acl, String policy, String replication, String encryption,
+                          PublicAccessBlockConfiguration publicAccessBlock, CORSConfiguration cors,
+                          BucketLifecycleConfiguration lifecycle, String notification, Map<String, String> storedConfigurations,
                           Map<String, NavigableMap<String, String>> identifiedConfigurations,
                           BucketObjectLockConfiguration objectLock, Long maxId) {
   }

@@ -49,6 +49,7 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + GetBucketAcl
 + GetBucketAnalyticsConfiguration
 + GetBucketCors
++ GetBucketDefaultStorageClass
 + GetBucketEncryption
 + GetBucketIntelligentTieringConfiguration
 + GetBucketInventoryConfiguration
@@ -84,6 +85,7 @@ Many configurations below are stored and read back but never applied, e.g. notif
 + PutBucketAcl
 + PutBucketAnalyticsConfiguration
 + PutBucketCors
++ PutBucketDefaultStorageClass
 + PutBucketEncryption
 + PutBucketIntelligentTieringConfiguration
 + PutBucketInventoryConfiguration
@@ -163,6 +165,10 @@ Object Lock (`x-amz-bucket-object-lock-enabled`, the `x-amz-object-lock-*` heade
 `RestoreObject` of a `GLACIER` or `DEEP_ARCHIVE` object completes at once, and `HeadObject` answers the restored copy
 with `x-amz-restore`, so that code that restores cold data before reading it works; see
 [semantics.md](semantics.md#storage-classes-and-restores).
+
+The default storage class of a bucket (`PutBucketDefaultStorageClass`, `GetBucketDefaultStorageClass`), `STANDARD` or
+`INTELLIGENT_TIERING`, **is applied**: `PutObject`, `PostObject`, `CopyObject` and `CreateMultipartUpload` store an
+object that names no `x-amz-storage-class` with it; see [semantics.md](semantics.md#default-storage-class).
 
 `ListDirectoryBuckets` lists the buckets named like S3 Express One Zone directory buckets, e.g.
 `my-bucket--usw2-az1--x-s3`, paginated with `max-directory-buckets` (at most 1000) and `continuation-token`. It is a

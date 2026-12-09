@@ -5,6 +5,7 @@ import com.robothy.s3.core.assertions.ObjectAssertions;
 import com.robothy.s3.core.assertions.ObjectLockAssertions;
 import com.robothy.s3.core.model.answers.CreateMultipartUploadAns;
 import com.robothy.s3.core.model.internal.BucketMetadata;
+import com.robothy.s3.core.model.internal.SystemMetadata;
 import com.robothy.s3.core.model.internal.ServerSideEncryption;
 import com.robothy.s3.core.model.internal.UploadMetadata;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
@@ -47,7 +48,9 @@ public interface CreateMultipartUploadService extends LocalS3MetadataApplicable 
       uploads.putIfAbsent(key, new ConcurrentSkipListMap<>());
       uploads.get(key).put(uploadId, UploadMetadata.builder()
           .contentType(options.getContentType())
-          .systemMetadata(options.getSystemMetadata())
+          // Like the encryption, the default storage class of the bucket at the time the upload is created.
+          .systemMetadata(SystemMetadata.withDefaultStorageClass(options.getSystemMetadata(),
+              bucketMetadata.getDefaultStorageClass()))
           .createDate(System.currentTimeMillis())
           .tagging(options.getTagging().orElse(null))
           .userMetadata(options.getUserMetadata())

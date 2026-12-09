@@ -304,7 +304,8 @@ A header that isn't a non-negative number answers `400 InvalidArgument`.
 + `CopyObject` copies the metadata, the content type and the tags of the source, unless `x-amz-metadata-directive` or
   `x-amz-tagging-directive` is `REPLACE`, which takes those of the request. The storage class, the website redirect
   location, the Object Lock settings and the encryption of the source are never copied: the copy has the ones of the
-  request, like Amazon S3.
+  request, like Amazon S3. A copy that names no storage class has the
+  [default storage class](#default-storage-class) of the destination bucket.
 + A copy of the current version of an object onto itself that changes nothing answers `400 InvalidRequest`, like
   Amazon S3. Replacing the metadata or the tags, or setting the storage class, the encryption or the checksum algorithm,
   is a change; a copy of an older version restores that version.
@@ -808,6 +809,27 @@ runs against LocalS3:
   `x-amz-optional-object-attributes: RestoreStatus`, like Amazon S3; any other attribute answers `400 InvalidArgument`.
 + An object of any other storage class, including `GLACIER_IR` and `INTELLIGENT_TIERING`, answers
   `403 InvalidObjectState`, and a delete marker `405 MethodNotAllowed`.
+
+### Default storage class
+
+`PutBucketDefaultStorageClass` (`PUT /<bucket>?default-storage-class`) sets the storage class of the objects written to
+the bucket without an `x-amz-storage-class` header, and `GetBucketDefaultStorageClass` answers it, like Amazon S3:
+
+```xml
+<DefaultStorageClassConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <DefaultStorageClass>INTELLIGENT_TIERING</DefaultStorageClass>
+</DefaultStorageClassConfiguration>
+```
+
++ The default storage class is `STANDARD` or `INTELLIGENT_TIERING`. Another storage class answers
+  `400 InvalidStorageClass`, and a configuration without `DefaultStorageClass` `400 MalformedXML`.
++ A bucket that was never configured answers `STANDARD`. There is no delete: putting `STANDARD` reverts the bucket.
++ `PutObject`, `PostObject`, `CopyObject` and `CreateMultipartUpload` that name no storage class store the object with
+  the default storage class of the bucket; one that names a storage class, `STANDARD` included, keeps it. A copy takes
+  the default of the destination bucket, never the storage class of the source.
++ The default applies to what is written after it is set. An object already in the bucket keeps its storage class, and
+  so does a multipart upload: it takes the default when it is created, not when it is completed.
++ Like any storage class, it is only answered: an `INTELLIGENT_TIERING` object is kept and read like a `STANDARD` one.
 
 ## Appends and renames
 

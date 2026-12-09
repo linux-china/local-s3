@@ -35,6 +35,9 @@ public class SystemMetadata {
    * The {@code x-amz-storage-class} that the object was stored with; {@code null} for
    * {@linkplain StorageClass#STANDARD}. LocalS3 keeps it only to answer it: an object of any storage class is read
    * like a {@code STANDARD} one, e.g. a {@code GLACIER} one needs no restore.
+   *
+   * <p>In the options of a write, {@code null} means the request names none, which takes the default storage class of
+   * the bucket, and {@code STANDARD} is kept as named: see {@linkplain #withDefaultStorageClass}.
    */
   private StorageClass storageClass;
 
@@ -68,6 +71,39 @@ public class SystemMetadata {
         : systemMetadata.toBuilder().build();
     result.setStorageClass(storageClass == StorageClass.STANDARD ? null : storageClass);
     return result.equals(new SystemMetadata()) ? null : result;
+  }
+
+  /**
+   * The system-defined metadata of a write that names a storage class, which is kept even if it is
+   * {@linkplain StorageClass#STANDARD}, so that it isn't replaced by the default storage class of the bucket.
+   *
+   * @param systemMetadata the system-defined metadata; {@code null} for none.
+   * @param storageClass the storage class that the write names; {@code null} if it names none.
+   * @return a copy with the storage class; {@code null} if it carries nothing.
+   */
+  public static SystemMetadata withRequestedStorageClass(SystemMetadata systemMetadata, StorageClass storageClass) {
+    if (Objects.isNull(storageClass)) {
+      return withStorageClass(systemMetadata, null);
+    }
+    SystemMetadata result = Objects.isNull(systemMetadata) ? new SystemMetadata()
+        : systemMetadata.toBuilder().build();
+    result.setStorageClass(storageClass);
+    return result;
+  }
+
+  /**
+   * The system-defined metadata that a write stores an object with: the storage class that it names, or else the
+   * default storage class of the bucket; see {@code docs/semantics.md#default-storage-class}.
+   *
+   * @param systemMetadata the system-defined metadata of the write; {@code null} for none.
+   * @param defaultStorageClass the default storage class of the bucket; {@code null} for
+   *     {@linkplain StorageClass#STANDARD}.
+   * @return the metadata to store, {@code STANDARD} as no storage class; {@code null} if it carries nothing.
+   */
+  public static SystemMetadata withDefaultStorageClass(SystemMetadata systemMetadata,
+                                                       StorageClass defaultStorageClass) {
+    StorageClass requested = Objects.isNull(systemMetadata) ? null : systemMetadata.getStorageClass();
+    return withStorageClass(systemMetadata, Objects.isNull(requested) ? defaultStorageClass : requested);
   }
 
   /**

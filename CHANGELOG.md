@@ -122,6 +122,10 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 
 ### Added
 
++ **Default storage class of a bucket**: `PutBucketDefaultStorageClass` and `GetBucketDefaultStorageClass`, whose
+  requests were taken for `CreateBucket` and `ListObjects`, set and answer `STANDARD` or `INTELLIGENT_TIERING`.
+  `PutObject`, `PostObject`, `CopyObject` and `CreateMultipartUpload` that name no `x-amz-storage-class` store the
+  object with it; see [default storage class](docs/semantics.md#default-storage-class).
 + **Object annotations**: `PutObjectAnnotation`, `GetObjectAnnotation`, `ListObjectAnnotations` and
   `DeleteObjectAnnotation`, which answered `501 NotImplemented`, attach named payloads of UTF-8 text to an object
   version, with the names, limits, checksums and errors of Amazon S3. `CopyObject` copies them unless
