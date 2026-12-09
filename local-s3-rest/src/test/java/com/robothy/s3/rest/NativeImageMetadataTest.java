@@ -63,7 +63,7 @@ class NativeImageMetadataTest {
   }
 
   private static JsonNode metadata(String module) throws Exception {
-    String path = "META-INF/native-image/io.github.robothy/" + module + "/reachability-metadata.json";
+    String path = "META-INF/native-image/org.mvnsearch/" + module + "/reachability-metadata.json";
     try (InputStream in = NativeImageMetadataTest.class.getClassLoader().getResourceAsStream(path)) {
       assertNotNull(in, path + " is on the class path.");
       return MAPPER.readTree(in);
