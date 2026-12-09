@@ -13,7 +13,7 @@
 // every other module depends on, registers for Jackson, which instantiates the declared type of a field, e.g. the
 // ConcurrentSkipListMap of the metadata that a PERSISTENCE service reads back when it starts.
 //
-// The file is written to META-INF/native-image/io.github.robothy/<module>/reachability-metadata.json, the directory of
+// The file is written to META-INF/native-image/<group>/<module>/reachability-metadata.json, the directory of
 // the module's own artifact, where native-image reads it from the jar, and where it can't collide with the metadata of
 // another module in the fat jar of local-s3-standalone.
 
