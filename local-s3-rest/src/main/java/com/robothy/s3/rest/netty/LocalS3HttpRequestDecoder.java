@@ -12,6 +12,7 @@ import com.robothy.s3.datatypes.response.S3Error;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.DecoderResult;
@@ -60,7 +61,9 @@ import tools.jackson.dataformat.xml.XmlMapper;
  * <ul>
  *   <li>Size limits and the {@linkplain RequestHeadVerifier} are applied before {@code 100 Continue}, so the body of a
  *   request that fails anyway is never uploaded. A rejection closes the connection, since the rest of the body would
- *   otherwise be read as the next request.</li>
+ *   otherwise be read as the next request. A client that didn't ask for {@code 100 Continue} sends the body anyway:
+ *   the connection is then closed once the body is drained, as closing it with unread input resets it, and the client
+ *   gets the reset instead of the error.</li>
  *   <li>A request that the HTTP codec fails to decode is answered here and the connection closed: the codec discards
  *   the rest of the input after a failure, so the request would otherwise never be answered.</li>
  *   <li>The event loop never waits for the disk: a {@linkplain RequestBodyFile} writes on the body file executor, and
@@ -151,6 +154,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private long receivedBytesLimit;
 
   private boolean rejected;
+
+  /**
+   * Whether the body of the rejected request is still arriving, and is discarded before the connection is closed.
+   */
+  private boolean drainingRejectedBody;
 
   /**
    * Create a decoder that buffers request bodies on the heap.
@@ -273,6 +281,9 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   @Override
   protected void decode(ChannelHandlerContext ctx, HttpObject msg, List<Object> out) {
     if (rejected) {
+      if (drainingRejectedBody) {
+        drainRejectedBody(ctx, msg);
+      }
       // The connection is closing after a rejected request; drop whatever is still arriving.
       return;
     }
@@ -499,7 +510,15 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       RouterHttpRequest head = builder.build();
       RequestHeadVerifier.Outcome outcome = headVerifier.verifyHead(head);
       if (outcome instanceof RequestHeadVerifier.Rejection rejection) {
-        reject(ctx, rejection.errorCode(), rejection.message());
+        boolean expectsContinue =
+            HttpHeaderValues.CONTINUE.contentEqualsIgnoreCase(request.headers().get(HttpHeaderNames.EXPECT));
+        if (expectsContinue || request instanceof io.netty.handler.codec.http.FullHttpRequest) {
+          reject(ctx, rejection.errorCode(), rejection.message());
+        } else {
+          // The size limit was checked above, so draining the body is bounded by it.
+          receivedBytes = 0;
+          rejectAfterBody(ctx, rejection.errorCode(), rejection.message());
+        }
         return false;
       }
       verifiedHead = head;
@@ -659,6 +678,32 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * Answer the current request with an S3 error and close the connection.
    */
   private void reject(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
+    writeRejection(ctx, errorCode, message).addListener(ChannelFutureListener.CLOSE);
+  }
+
+  /**
+   * Answer the current request with an S3 error now, and close the connection once the rest of its body is received.
+   */
+  private void rejectAfterBody(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
+    drainingRejectedBody = true;
+    writeRejection(ctx, errorCode, message);
+  }
+
+  /**
+   * Discard a message of the body of a rejected request, and close the connection after its last one, or once more
+   * than the limit is received.
+   */
+  private void drainRejectedBody(ChannelHandlerContext ctx, HttpObject msg) {
+    if (msg instanceof HttpContent content) {
+      receivedBytes += content.content().readableBytes();
+    }
+    if (msg instanceof LastHttpContent || msg.decoderResult().isFailure() || receivedBytes > receivedBytesLimit) {
+      drainingRejectedBody = false;
+      ctx.close();
+    }
+  }
+
+  private ChannelFuture writeRejection(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
     rejected = true;
     releaseBody(ctx);
     releaseHeldMessages();
@@ -687,7 +732,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
         .set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
         .set(AmzHeaderNames.X_AMZ_REQUEST_ID, requestId)
         .set(AmzHeaderNames.X_AMZ_ID_2, hostId);
-    ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+    return ctx.writeAndFlush(response);
   }
 
   /**

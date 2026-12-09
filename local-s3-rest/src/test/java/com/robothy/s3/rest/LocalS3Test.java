@@ -333,6 +333,35 @@ class LocalS3Test {
   }
 
   @Test
+  void answersARejectedHeadAfterTheBodyOfAClientThatDoesNotExpectContinue() throws Exception {
+    LocalS3 localS3 = LocalS3.builder().port(-1).buckets("annotated").build();
+    localS3.start();
+    try {
+      // Like the AWS SDK, which sends no Expect header for most operations: the body follows the head at once, and
+      // the error must still reach the client, rather than a reset of the connection.
+      int length = 1024 * 1024 + 1;
+      try (Socket socket = new Socket("127.0.0.1", localS3.getPort())) {
+        socket.setSoTimeout(10_000);
+        socket.getOutputStream().write(("PUT /annotated/k?annotation&annotationName=n HTTP/1.1\r\n"
+            + "Host: 127.0.0.1\r\n"
+            + "Content-Length: " + length + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        socket.getOutputStream().flush();
+        byte[] head = new byte[12];
+        assertEquals(12, socket.getInputStream().readNBytes(head, 0, 12));
+        assertEquals("HTTP/1.1 400", new String(head, StandardCharsets.UTF_8));
+
+        // The body that follows the error is received, and only then is the connection closed, without a reset.
+        socket.getOutputStream().write("x".repeat(length).getBytes(StandardCharsets.UTF_8));
+        socket.getOutputStream().flush();
+        String rest = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(rest.contains("<Code>EntityTooLarge</Code>"), rest);
+      }
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
   void shutdownRemovesShutdownHook() throws Exception {
     LocalS3 localS3 = LocalS3.builder().port(-1).build();
     localS3.start();

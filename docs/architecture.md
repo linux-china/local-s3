@@ -58,6 +58,9 @@ socket ─▶ event loop (Netty)                                  ─▶ executo
 + **Verification before the body.** The signature of a request with a body is verified from its head, before
   `100 Continue` is sent, so a request that fails anyway is never uploaded. A browser form upload is the exception:
   its credentials are fields of the body, so `PostObjectController` verifies them once the body is received.
+  A client that doesn't send `Expect: 100-continue`, like the AWS SDK for most operations, sends the body anyway:
+  the error is answered at once, and the connection is closed only once the body, within the size limit, has been
+  received and discarded, since closing it with unread input would reset it before the client reads the error.
 + **Executor.** `LocalS3HttpMessageHandler` hands the request to the executor, which all connections share, and stops
   reading the connection until the response is written. The requests of a connection are handled one at a time, in
   order; a slow request only holds up its own connection.
