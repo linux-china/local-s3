@@ -24,6 +24,7 @@ import com.robothy.s3.core.util.JsonUtils;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -69,6 +70,24 @@ class MVStoreBucketMetadataStoreTest {
     assertEquals(List.of("a.txt"), List.copyOf(loaded.getObjectMap().keySet()));
     assertEquals("etag-a", loaded.getObjectMap().get("a.txt").get().getVersionedObjectMap().get("v1").getEtag());
     assertEquals(List.of("upload-1"), List.copyOf(loaded.getUploads().get("big.bin").keySet()));
+  }
+
+  /**
+   * Upload IDs gain a digit in 2029-09; the uploads read back are still ordered oldest first.
+   */
+  @Test
+  void readsBackTheUploadsOfAKeyOrderedByAge() {
+    BucketMetadata bucket = bucket("my-bucket");
+    NavigableMap<String, UploadMetadata> uploads = UploadMetadata.newUploadsOfKey();
+    uploads.put("1000000000000000000", new UploadMetadata());
+    uploads.put("999999999999999999", new UploadMetadata());
+    bucket.getUploads().put("big.bin", uploads);
+    bucket.markUploadsChanged("big.bin");
+
+    store.store("my-bucket", bucket);
+
+    assertEquals(List.of("999999999999999999", "1000000000000000000"),
+        List.copyOf(store.fetch("my-bucket").getUploads().get("big.bin").keySet()));
   }
 
   /**

@@ -141,4 +141,24 @@ class BucketMetadataTest {
     undo.undo();
     assertTrue(bucket.getObjectMetadataRef("other").isPresent());
   }
+
+  @Test
+  void ordersTheUploadsOfAKeyByAgeAfterAnUndoAndAJsonRoundTrip() {
+    List<String> byAge = List.of("999999999999999999", "1000000000000000000");
+    BucketMetadata bucket = new BucketMetadata();
+    bucket.setBucketName("bucket");
+    NavigableMap<String, UploadMetadata> uploads = UploadMetadata.newUploadsOfKey();
+    byAge.forEach(id -> uploads.put(id, new UploadMetadata()));
+    bucket.getUploads().put("big.bin", uploads);
+
+    BucketMetadata.Undo undo = bucket.recordUndo();
+    bucket.markUploadsChanged("big.bin");
+    bucket.getUploads().get("big.bin").clear();
+    undo.undo();
+    assertEquals(byAge, List.copyOf(bucket.getUploads().get("big.bin").keySet()));
+
+    BucketMetadata read = JsonUtils.fromJson(JsonUtils.toJson(bucket), BucketMetadata.class);
+    assertEquals(byAge, List.copyOf(read.getUploads().get("big.bin").keySet()));
+  }
+
 }

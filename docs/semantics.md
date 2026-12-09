@@ -417,6 +417,7 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   marker beyond the last part an empty list, like Amazon S3.
 + `ListMultipartUploads` answers at most 1000 uploads: a larger `max-uploads` is capped, and answered as 1000 in
   `MaxUploads`, rather than rejected, like Amazon S3; one that isn't a non-negative integer answers `400 InvalidArgument`.
+  It lists the uploads of a key in the order they were created, oldest first, like Amazon S3.
 
 ## Reading a part of an upload
 

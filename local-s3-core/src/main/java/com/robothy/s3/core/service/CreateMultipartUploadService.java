@@ -18,7 +18,6 @@ import com.robothy.s3.datatypes.enums.ChecksumType;
 import java.util.Locale;
 import java.util.NavigableMap;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentSkipListMap;
 
 public interface CreateMultipartUploadService extends LocalS3MetadataApplicable {
 
@@ -45,7 +44,7 @@ public interface CreateMultipartUploadService extends LocalS3MetadataApplicable 
           ? bucketMetadata.getDefaultEncryption() : options.getServerSideEncryption();
       bucketMetadata.markUploadsChanged(key);
       NavigableMap<String, NavigableMap<String, UploadMetadata>> uploads = bucketMetadata.getUploads();
-      uploads.putIfAbsent(key, new ConcurrentSkipListMap<>());
+      uploads.putIfAbsent(key, UploadMetadata.newUploadsOfKey());
       uploads.get(key).put(uploadId, UploadMetadata.builder()
           .contentType(options.getContentType())
           // Like the encryption, the default storage class of the bucket at the time the upload is created.

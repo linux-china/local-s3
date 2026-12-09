@@ -24,7 +24,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentSkipListMap;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
@@ -623,7 +622,7 @@ public class BucketMetadata {
         if (before == null) {
           uploads.remove(key);
         } else {
-          uploads.put(key, new ConcurrentSkipListMap<>(before));
+          uploads.put(key, UploadMetadata.newUploadsOfKey(before));
         }
         changedUploadKeys.add(key);
       });
