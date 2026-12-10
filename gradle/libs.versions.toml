@@ -1,5 +1,5 @@
 [versions]
-logback = "1.5.38"
+logback = "1.6.8"
 # compatible with S3 Express
 awssdkS3 = "2.60.2"
 jackson = "3.3.0"
