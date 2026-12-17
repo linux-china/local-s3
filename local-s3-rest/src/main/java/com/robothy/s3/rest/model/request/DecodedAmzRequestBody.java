@@ -1,6 +1,7 @@
 package com.robothy.s3.rest.model.request;
 
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import java.io.InputStream;
 import com.robothy.s3.rest.utils.TrailingHeaders;
 import java.nio.file.Path;
@@ -41,6 +42,12 @@ public class DecodedAmzRequestBody {
    * takes over instead of copying the body; {@code null} if the body wasn't received so.
    */
   private HeapContent heapContent;
+
+  /**
+   * The digests of the content of the {@linkplain #bodyFile} or the {@linkplain #heapContent}, measured while it was
+   * received; {@code null} if it wasn't measured.
+   */
+  private ContentDigests contentDigests;
 
   /**
    * A trailing header of an {@code aws-chunked} body, which is only known once the body is read to its end.

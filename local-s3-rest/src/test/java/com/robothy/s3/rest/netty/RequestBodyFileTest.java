@@ -7,9 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.robothy.s3.core.util.Checksums;
+import com.robothy.s3.core.util.ContentDigests;
+import com.robothy.s3.core.util.S3ObjectUtils;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.util.concurrent.ImmediateEventExecutor;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -72,7 +77,8 @@ class RequestBodyFileTest {
    */
   @Test
   void handsOnABodyTooLargeToBeMappedAsItsFile() throws IOException {
-    RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener, 999);
+    RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener, 999,
+        null);
     byte[] content = randomBytes(1000);
 
     file.write(Unpooled.copiedBuffer(content));
@@ -235,6 +241,86 @@ class RequestBodyFileTest {
     RequestBodyRejection rejection = assertInstanceOf(RequestBodyRejection.class, listener.failure);
     assertEquals(com.robothy.s3.core.exception.S3ErrorCode.IncompleteBody, rejection.errorCode());
     assertEquals(0, countFiles());
+  }
+
+  /**
+   * The content is measured while it is written, so that it isn't read again to be stored; the body carries the
+   * digests, whether it is mapped or only in its file.
+   */
+  @Test
+  void measuresTheContentWhileItIsWritten() throws IOException {
+    byte[] content = randomBytes(1000);
+    for (long maxMappedBytes : new long[] {RequestBodyFile.MAX_MAPPED_BYTES, 999}) {
+      RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener,
+          maxMappedBytes, ContentDigests.accumulator(List.of(CheckSumAlgorithm.CRC64NVME, CheckSumAlgorithm.SHA256)));
+      file.write(Unpooled.copiedBuffer(content, 0, 300));
+      // A direct buffer, as Netty receives into, has no array.
+      file.write(Unpooled.directBuffer(700).writeBytes(content, 300, 700));
+      file.complete();
+      executor.runAll();
+
+      ByteBuf body = listener.body;
+      try {
+        Class<? extends ByteBuf> expected = maxMappedBytes == 999 ? FileBodyByteBuf.class : MappedFileByteBuf.class;
+        assertInstanceOf(expected, body);
+        assertDigestsOf(content, RequestBodies.contentDigests(body).orElseThrow(), CheckSumAlgorithm.CRC64NVME,
+            CheckSumAlgorithm.SHA256);
+        try (InputStream in = Files.newInputStream(RequestBodies.file(body).orElseThrow())) {
+          assertArrayEquals(content, in.readAllBytes(), "The digests leave the content as it is.");
+        }
+      } finally {
+        body.release();
+        listener.body = null;
+      }
+    }
+  }
+
+  /**
+   * An aws-chunked body is measured after it is decoded: the digests are of the content that the file holds.
+   */
+  @Test
+  void measuresTheDecodedContentOfAnAwsChunkedBody() throws IOException {
+    byte[] content = randomBytes(1000);
+    byte[] encoded = ("3e8\r\n" + new String(content, java.nio.charset.StandardCharsets.ISO_8859_1)
+        + "\r\n0\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener,
+        new AwsChunkedBodyDecoder(ChunkSignatures.UNVERIFIED, content.length),
+        ContentDigests.accumulator(List.of(CheckSumAlgorithm.CRC32)));
+    file.write(Unpooled.copiedBuffer(encoded));
+    file.complete();
+    executor.runAll();
+
+    ByteBuf body = listener.body;
+    try {
+      assertDigestsOf(content, RequestBodies.contentDigests(body).orElseThrow(), CheckSumAlgorithm.CRC32);
+    } finally {
+      body.release();
+    }
+  }
+
+  @Test
+  void measuresNothingWithoutAnAccumulator() throws IOException {
+    RequestBodyFile file = bodyFile(executor, directory);
+    file.write(Unpooled.copiedBuffer(randomBytes(10)));
+    file.complete();
+    executor.runAll();
+
+    ByteBuf body = listener.body;
+    try {
+      assertTrue(RequestBodies.contentDigests(body).isEmpty());
+    } finally {
+      body.release();
+    }
+  }
+
+  static void assertDigestsOf(byte[] content, ContentDigests digests, CheckSumAlgorithm... algorithms)
+      throws IOException {
+    assertEquals(content.length, digests.size());
+    assertEquals(S3ObjectUtils.etag(new ByteArrayInputStream(content)), digests.md5());
+    for (CheckSumAlgorithm algorithm : algorithms) {
+      assertArrayEquals(Checksums.compute(algorithm, new ByteArrayInputStream(content)),
+          digests.checksum(algorithm).orElseThrow(), algorithm.name());
+    }
   }
 
   private long countFiles() throws IOException {

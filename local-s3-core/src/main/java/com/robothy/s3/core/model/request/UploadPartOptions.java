@@ -2,6 +2,7 @@ package com.robothy.s3.core.model.request;
 
 import com.robothy.s3.core.model.internal.CustomerEncryption;
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import java.io.InputStream;
 import java.nio.file.Path;
 import lombok.Builder;
@@ -28,6 +29,12 @@ public class UploadPartOptions {
    * still releases it.
    */
   private HeapContent heapData;
+
+  /**
+   * The digests of the {@linkplain #dataFile} or the {@linkplain #heapData}, measured while it was received, which then
+   * isn't read again to be stored; {@code null} if there are none.
+   */
+  private ContentDigests dataDigests;
 
   /**
    * The base64 encoded {@code Content-MD5} of the request; {@code null} for none.

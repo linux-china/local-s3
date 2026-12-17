@@ -33,7 +33,7 @@ public interface UploadPartService extends LocalS3MetadataApplicable, StorageApp
     RequestChecksum checksum = partChecksum(upload, options.getChecksum());
 
     StoredContent data = storeContent(options.getData(), options.getDataFile(), options.getHeapData(),
-        Objects.isNull(checksum) ? null : checksum.algorithm());
+        options.getDataDigests(), Objects.isNull(checksum) ? null : checksum.algorithm());
     Long fileId = data.fileId();
     // Like putObject, a failure to deliver the changes of a committed part doesn't delete its data.
     return deliverChangesAfter(() -> {

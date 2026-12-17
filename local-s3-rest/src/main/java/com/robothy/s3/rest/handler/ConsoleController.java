@@ -670,6 +670,7 @@ class ConsoleController implements RouterHttpRequestHandler {
         .content(body.getDecodedBody())
         .contentFile(body.getBodyFile())
         .heapContent(body.getHeapContent())
+        .contentDigests(body.getContentDigests())
         .build());
     json(response, HttpResponseStatus.OK,
         new ConsoleUpload(key, stored.getSize(), stored.getEtag(), stored.getVersionId()));
@@ -700,6 +701,7 @@ class ConsoleController implements RouterHttpRequestHandler {
           .data(body.getDecodedBody())
           .dataFile(body.getBodyFile())
           .heapData(body.getHeapContent())
+          .dataDigests(body.getContentDigests())
           .build());
       json(response, HttpResponseStatus.OK, new ConsolePart(partNumber, part.getEtag()));
     } else if (HttpMethod.POST.equals(method)) {

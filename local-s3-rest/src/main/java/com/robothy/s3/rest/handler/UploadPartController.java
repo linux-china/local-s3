@@ -47,6 +47,7 @@ class UploadPartController implements RouterHttpRequestHandler {
         .data(decodedBody.getDecodedBody())
         .dataFile(decodedBody.getBodyFile())
         .heapData(decodedBody.getHeapContent())
+        .dataDigests(decodedBody.getContentDigests())
         .contentMd5(contentMd5)
         .checksum(ChecksumHeaders.fromRequest(request, decodedBody))
         .customerEncryption(customerEncryption)

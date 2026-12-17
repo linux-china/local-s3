@@ -4,6 +4,7 @@ import com.robothy.s3.core.exception.ChangeNotDurableException;
 import com.robothy.s3.core.storage.HeapContent;
 import com.robothy.s3.core.storage.Storage;
 import com.robothy.s3.core.util.Checksums;
+import com.robothy.s3.core.util.ContentDigests;
 import com.robothy.s3.core.util.S3ObjectUtils;
 import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.s3.core.util.S3ObjectUtils.MeasuredInputStream;
@@ -14,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Represent services that perform operations on a {@linkplain Storage}.
@@ -66,8 +68,35 @@ public interface StorageApplicable {
    */
   default StoredContent storeContent(InputStream content, Path contentFile, HeapContent heapContent,
                                      CheckSumAlgorithm checksumAlgorithm) {
-    Checksums.Calculator calculator = Checksums.calculator(
-        Objects.requireNonNullElse(checksumAlgorithm, Checksums.DEFAULT_ALGORITHM));
+    return storeContent(content, contentFile, heapContent, null, checksumAlgorithm);
+  }
+
+  /**
+   * Store the content of a request like {@linkplain #storeContent(InputStream, Path, HeapContent, CheckSumAlgorithm)},
+   * whose file or heap content may have been measured while it was received. Such content isn't read at all, unless
+   * the checksum of {@code checksumAlgorithm} wasn't computed while it was received.
+   *
+   * @param content the content; may be {@code null} if {@code contentFile} or {@code heapContent} is given.
+   * @param contentFile a file that holds exactly the content; {@code null} if there is none.
+   * @param heapContent the content received into the heap; {@code null} if there is none.
+   * @param digests the digests of exactly the content of {@code contentFile} or {@code heapContent}; {@code null} if
+   *     there are none.
+   * @param checksumAlgorithm the algorithm of the checksum to compute; {@code null} for the
+   *     {@linkplain Checksums#DEFAULT_ALGORITHM default one}.
+   * @return the stored content.
+   */
+  default StoredContent storeContent(InputStream content, Path contentFile, HeapContent heapContent,
+                                     ContentDigests digests, CheckSumAlgorithm checksumAlgorithm) {
+    CheckSumAlgorithm algorithm = Objects.requireNonNullElse(checksumAlgorithm, Checksums.DEFAULT_ALGORITHM);
+    if (Objects.nonNull(digests) && (Objects.nonNull(contentFile) || Objects.nonNull(heapContent))) {
+      Optional<byte[]> checksum = digests.checksum(algorithm);
+      if (checksum.isPresent()) {
+        Long fileId = Objects.nonNull(contentFile) ? storage().put(contentFile) : storage().put(heapContent);
+        return new StoredContent(fileId, digests.size(), digests.md5(), checksum.get());
+      }
+    }
+
+    Checksums.Calculator calculator = Checksums.calculator(algorithm);
     if (Objects.isNull(contentFile) && Objects.isNull(heapContent)) {
       MeasuredInputStream measured = S3ObjectUtils.measuringStream(Checksums.checksumStream(content, calculator));
       Long fileId = storage().put(measured);

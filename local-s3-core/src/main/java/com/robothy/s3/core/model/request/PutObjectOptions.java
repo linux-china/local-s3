@@ -6,6 +6,7 @@ import com.robothy.s3.core.model.internal.ServerSideEncryption;
 import com.robothy.s3.core.model.internal.ObjectLock;
 import com.robothy.s3.core.model.internal.SystemMetadata;
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -50,6 +51,12 @@ public class PutObjectOptions {
    * still releases it.
    */
   private HeapContent heapContent;
+
+  /**
+   * The digests of the {@linkplain #contentFile} or the {@linkplain #heapContent}, measured while it was received, which
+   * then isn't read again to be stored; {@code null} if there are none.
+   */
+  private ContentDigests contentDigests;
 
   private String contentMd5;
 

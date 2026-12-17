@@ -15,6 +15,8 @@ import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.exception.TotalSizeExceedException;
 import com.robothy.s3.core.storage.HeapContent;
 import com.robothy.s3.core.storage.Storage;
+import com.robothy.s3.core.util.Checksums;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.s3.rest.model.request.DecodedAmzRequestBody;
 import com.robothy.s3.rest.utils.RequestUtils;
 import io.netty.buffer.ByteBuf;
@@ -81,6 +83,9 @@ class HeapRequestBodyTest {
       DecodedAmzRequestBody decoded = RequestUtils.getBody(request);
       HeapContent heapContent = decoded.getHeapContent();
       assertSame(RequestBodies.heapContent(body).orElseThrow(), heapContent, "The storage can take it over.");
+      assertSame(RequestBodies.contentDigests(body).orElseThrow(), decoded.getContentDigests(),
+          "The content isn't read again to be stored.");
+      RequestBodyFileTest.assertDigestsOf(content, decoded.getContentDigests(), Checksums.DEFAULT_ALGORITHM);
       Long id = storage.put(heapContent);
       assertArrayEquals(content, storage.getBytes(id));
       assertArrayEquals(content, decoded.getDecodedBody().readAllBytes(), "The body stays readable.");
@@ -115,6 +120,9 @@ class HeapRequestBodyTest {
       assertInstanceOf(HeapBodyByteBuf.class, body);
       assertArrayEquals(content, bytes(body));
       assertEquals(Map.of("x-amz-checksum-crc32", "AAAAAA=="), RequestBodies.awsChunkedTrailer(body).orElseThrow());
+      // The decoded content is measured, with the checksum that x-amz-trailer names.
+      RequestBodyFileTest.assertDigestsOf(content, RequestBodies.contentDigests(body).orElseThrow(),
+          CheckSumAlgorithm.CRC32);
       // The decoded length is reserved, not the encoded one.
       assertDoesNotThrow(() -> storage.put(new byte[BUDGET - 100]));
 

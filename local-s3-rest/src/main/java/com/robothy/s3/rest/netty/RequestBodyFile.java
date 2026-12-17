@@ -2,6 +2,7 @@ package com.robothy.s3.rest.netty;
 
 import com.robothy.s3.core.exception.LocalS3Exception;
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.concurrent.EventExecutor;
 import java.io.IOException;
@@ -34,9 +35,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The same machinery decodes an {@code aws-chunked} body while writing ({@linkplain AwsChunkedBodyDecoder}), and, for
  * an {@code IN_MEMORY} service, writes into a {@linkplain HeapContent} that the storage takes over instead of a file, see
- * {@linkplain #RequestBodyFile(Executor, EventExecutor, Listener, AwsChunkedBodyDecoder, HeapContent.Writer)}. A failure
- * of either fails the body with a {@linkplain RequestBodyRejection}. The listener is called on the event loop, and not at
- * all once the file is {@linkplain #discard() discarded}.
+ * {@linkplain #RequestBodyFile(Executor, EventExecutor, Listener, AwsChunkedBodyDecoder, HeapContent.Writer,
+ * ContentDigests.Accumulator)}. A failure of either fails the body with a {@linkplain RequestBodyRejection}. It may also
+ * measure the content it writes, so that the content isn't read again to be stored. The listener is called on the event
+ * loop, and not at all once the file is {@linkplain #discard() discarded}.
  */
 final class RequestBodyFile {
 
@@ -109,6 +111,11 @@ final class RequestBodyFile {
    */
   private final HeapContent.Writer heapWriter;
 
+  /**
+   * Measures the content as it is written, i.e. after the {@linkplain #decoder}; {@code null} to measure nothing.
+   */
+  private final ContentDigests.Accumulator digests;
+
   // Guarded by this.
 
   private final ArrayDeque<ByteBuf> queue = new ArrayDeque<>();
@@ -165,7 +172,24 @@ final class RequestBodyFile {
    */
   RequestBodyFile(Executor executor, EventExecutor eventLoop, Path directory, Listener listener,
                   AwsChunkedBodyDecoder decoder) {
-    this(executor, eventLoop, directory, listener, MAX_MAPPED_BYTES, decoder);
+    this(executor, eventLoop, directory, listener, decoder, null);
+  }
+
+  /**
+   * Create a body file, which is created on the disk once it is first written.
+   *
+   * @param executor runs the file operations.
+   * @param eventLoop the event loop of the connection, which the listener is called on.
+   * @param directory the directory of the file; {@code null} for the default temporary directory.
+   * @param listener receives the events of the file.
+   * @param decoder decodes the {@code aws-chunked} body as it is written, so that the file holds the decoded content;
+   *     {@code null} to write the body as it is received.
+   * @param digests measures the content written to the file, whose digests the body carries, see
+   *     {@linkplain RequestBodies#contentDigests}; {@code null} to measure nothing. This file owns it.
+   */
+  RequestBodyFile(Executor executor, EventExecutor eventLoop, Path directory, Listener listener,
+                  AwsChunkedBodyDecoder decoder, ContentDigests.Accumulator digests) {
+    this(executor, eventLoop, directory, listener, MAX_MAPPED_BYTES, decoder, null, digests);
   }
 
   /**
@@ -177,10 +201,11 @@ final class RequestBodyFile {
    * @param directory the directory of the file; {@code null} for the default temporary directory.
    * @param listener receives the events of the file.
    * @param maxMappedBytes the largest body that is memory-mapped, at most {@value #MAX_MAPPED_BYTES}.
+   * @param digests measures the content written to the file; {@code null} to measure nothing.
    */
   RequestBodyFile(Executor executor, EventExecutor eventLoop, Path directory, Listener listener,
-                  long maxMappedBytes) {
-    this(executor, eventLoop, directory, listener, maxMappedBytes, null);
+                  long maxMappedBytes, ContentDigests.Accumulator digests) {
+    this(executor, eventLoop, directory, listener, maxMappedBytes, null, null, digests);
   }
 
   /**
@@ -193,19 +218,17 @@ final class RequestBodyFile {
    * @param decoder decodes the {@code aws-chunked} body as it is written; {@code null} to write the body as it is
    *     received.
    * @param heapWriter the writer of the content, whose expected length is reserved; this body owns it.
+   * @param digests measures the content written to the heap, whose digests the body carries, see
+   *     {@linkplain RequestBodies#contentDigests}; {@code null} to measure nothing. This body owns it.
    */
   RequestBodyFile(Executor executor, EventExecutor eventLoop, Listener listener, AwsChunkedBodyDecoder decoder,
-                  HeapContent.Writer heapWriter) {
-    this(executor, eventLoop, null, listener, MAX_MAPPED_BYTES, decoder, Objects.requireNonNull(heapWriter));
+                  HeapContent.Writer heapWriter, ContentDigests.Accumulator digests) {
+    this(executor, eventLoop, null, listener, MAX_MAPPED_BYTES, decoder, Objects.requireNonNull(heapWriter), digests);
   }
 
   private RequestBodyFile(Executor executor, EventExecutor eventLoop, Path directory, Listener listener,
-                          long maxMappedBytes, AwsChunkedBodyDecoder decoder) {
-    this(executor, eventLoop, directory, listener, maxMappedBytes, decoder, null);
-  }
-
-  private RequestBodyFile(Executor executor, EventExecutor eventLoop, Path directory, Listener listener,
-                          long maxMappedBytes, AwsChunkedBodyDecoder decoder, HeapContent.Writer heapWriter) {
+                          long maxMappedBytes, AwsChunkedBodyDecoder decoder, HeapContent.Writer heapWriter,
+                          ContentDigests.Accumulator digests) {
     if (maxMappedBytes < 0 || maxMappedBytes > MAX_MAPPED_BYTES) {
       throw new IllegalArgumentException("maxMappedBytes must be between 0 and " + MAX_MAPPED_BYTES + ".");
     }
@@ -216,6 +239,7 @@ final class RequestBodyFile {
     this.listener = Objects.requireNonNull(listener);
     this.decoder = decoder;
     this.heapWriter = heapWriter;
+    this.digests = digests;
   }
 
   /**
@@ -414,6 +438,13 @@ final class RequestBodyFile {
   }
 
   private void write(ByteBuf[] batch, long batchBytes) throws IOException {
+    if (digests != null) {
+      for (ByteBuf data : batch) {
+        for (ByteBuffer buffer : data.nioBuffers()) {
+          digests.update(buffer);
+        }
+      }
+    }
     if (heapWriter != null) {
       writeToHeap(batch, batchBytes);
       return;
@@ -452,8 +483,9 @@ final class RequestBodyFile {
     ByteBuf body;
     try {
       Map<String, String> trailer = decoder == null ? null : decoder.finish();
+      ContentDigests contentDigests = digests == null ? null : digests.finish();
       if (heapWriter != null) {
-        HeapBodyByteBuf heapBody = new HeapBodyByteBuf(heapWriter.finish(), trailer);
+        HeapBodyByteBuf heapBody = new HeapBodyByteBuf(heapWriter.finish(), trailer, contentDigests);
         synchronized (this) {
           done = true;
           running = false;
@@ -465,10 +497,12 @@ final class RequestBodyFile {
       if (writtenBytes > maxMappedBytes) {
         FileBodyByteBuf fileBody = new FileBodyByteBuf(file, writtenBytes);
         fileBody.awsChunkedTrailer(trailer);
+        fileBody.contentDigests(contentDigests);
         body = fileBody;
       } else {
         MappedFileByteBuf mapped = MappedFileByteBuf.map(channel, file, writtenBytes);
         mapped.awsChunkedTrailer(trailer);
+        mapped.contentDigests(contentDigests);
         body = mapped;
       }
       // The mapping outlives the channel.

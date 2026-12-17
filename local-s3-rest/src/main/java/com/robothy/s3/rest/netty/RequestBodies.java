@@ -1,6 +1,7 @@
 package com.robothy.s3.rest.netty;
 
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufInputStream;
 import java.io.BufferedInputStream;
@@ -58,6 +59,25 @@ public final class RequestBodies {
         && heap.readerIndex() == 0 && heap.readableBytes() == heap.capacity()
         ? Optional.of(heap.content())
         : Optional.empty();
+  }
+
+  /**
+   * The digests of the content of a large request body that were measured while it was received into its
+   * {@linkplain #file file} or its {@linkplain #heapContent heap content}, so that a handler that hands either over to a
+   * storage needn't have the content read again; see {@code docs/architecture.md#the-path-of-a-request}. They are of the
+   * content that the file or the heap content holds, i.e. the decoded content of an {@code aws-chunked} body.
+   *
+   * @param body the body of a request.
+   * @return the digests; empty if the body wasn't measured, e.g. because it was buffered on the heap, or it isn't the
+   *     body of a {@code PUT}.
+   */
+  public static Optional<ContentDigests> contentDigests(ByteBuf body) {
+    return Optional.ofNullable(switch (body) {
+      case FileBodyByteBuf fileBody -> fileBody.contentDigests();
+      case MappedFileByteBuf mapped -> mapped.contentDigests();
+      case HeapBodyByteBuf heap -> heap.contentDigests();
+      case null, default -> null;
+    });
   }
 
   /**
@@ -133,7 +153,22 @@ public final class RequestBodies {
    * @throws IOException if the size of the file can't be read.
    */
   public static ByteBuf fileBody(Path file) throws IOException {
-    return new FileBodyByteBuf(file, Files.size(file));
+    return fileBody(file, null);
+  }
+
+  /**
+   * Create a body like {@linkplain #fileBody(Path)}, which carries the digests that were measured while it was
+   * received; for tests of the code that uses them.
+   *
+   * @param file the file, which holds exactly the body, and is deleted when the body is released.
+   * @param digests the digests of the body; {@code null} for none.
+   * @return the body.
+   * @throws IOException if the size of the file can't be read.
+   */
+  public static ByteBuf fileBody(Path file, ContentDigests digests) throws IOException {
+    FileBodyByteBuf body = new FileBodyByteBuf(file, Files.size(file));
+    body.contentDigests(digests);
+    return body;
   }
 
   /**

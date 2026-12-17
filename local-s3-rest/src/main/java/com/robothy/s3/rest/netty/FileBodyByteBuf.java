@@ -1,5 +1,6 @@
 package com.robothy.s3.rest.netty;
 
+import com.robothy.s3.core.util.ContentDigests;
 import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.buffer.UnpooledHeapByteBuf;
 import java.io.IOException;
@@ -72,6 +73,19 @@ final class FileBodyByteBuf extends UnpooledHeapByteBuf {
 
   void awsChunkedTrailer(Map<String, String> trailer) {
     this.awsChunkedTrailer = trailer;
+  }
+
+  /**
+   * The digests of the content of the file, measured while it was written; {@code null} if it wasn't measured.
+   */
+  private volatile ContentDigests contentDigests;
+
+  ContentDigests contentDigests() {
+    return contentDigests;
+  }
+
+  void contentDigests(ContentDigests digests) {
+    this.contentDigests = digests;
   }
 
   @Override

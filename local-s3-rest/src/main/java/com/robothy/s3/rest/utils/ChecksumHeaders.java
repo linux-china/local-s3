@@ -13,10 +13,12 @@ import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.model.request.DecodedAmzRequestBody;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The headers of the
@@ -77,6 +79,28 @@ public final class ChecksumHeaders {
               + " trailing header that x-amz-trailer names is missing from the request body.")));
     }
     return RequestChecksum.of(algorithm, null);
+  }
+
+  /**
+   * The algorithms of the checksums that the head of a request names, in a header, in {@code x-amz-trailer} or in
+   * {@code x-amz-sdk-checksum-algorithm}, so that they can be computed while its body is received. A name that is no
+   * algorithm is left out: {@linkplain #fromRequest} rejects it once the request is handled.
+   *
+   * @param head the request without its body.
+   * @return the algorithms; empty if the request names none.
+   */
+  public static Set<CheckSumAlgorithm> namedAlgorithms(RouterHttpRequest head) {
+    Set<CheckSumAlgorithm> algorithms = EnumSet.noneOf(CheckSumAlgorithm.class);
+    algorithms.addAll(headerAlgorithms(head));
+    head.header(AmzHeaderNames.X_AMZ_TRAILER)
+        .ifPresent(names -> Arrays.stream(names.split(","))
+            .map(Checksums::algorithmOfHeader)
+            .flatMap(Optional::stream)
+            .forEach(algorithms::add));
+    head.header(AmzHeaderNames.X_AMZ_SDK_CHECKSUM_ALGORITHM)
+        .flatMap(Checksums::algorithmOf)
+        .ifPresent(algorithms::add);
+    return algorithms;
   }
 
   /**

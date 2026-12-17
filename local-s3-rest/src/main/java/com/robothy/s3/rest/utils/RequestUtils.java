@@ -101,6 +101,7 @@ public class RequestUtils {
       // content.
       RequestBodies.file(request.getBody()).ifPresent(result::setBodyFile);
       RequestBodies.heapContent(request.getBody()).ifPresent(result::setHeapContent);
+      RequestBodies.contentDigests(request.getBody()).ifPresent(result::setContentDigests);
       result.setDecodedBody(new DecodedAwsChunkedInputStream(RequestBodies.inputStream(request.getBody()),
           decodedTrailer.get()));
       result.setDecodedContentLength(contentLength(request, AmzHeaderNames.X_AMZ_DECODED_CONTENT_LENGTH));
@@ -124,6 +125,7 @@ public class RequestUtils {
         // Taken before the body is read: the body is only the content of its file while it is unread.
         RequestBodies.file(request.getBody()).ifPresent(result::setBodyFile);
         RequestBodies.heapContent(request.getBody()).ifPresent(result::setHeapContent);
+        RequestBodies.contentDigests(request.getBody()).ifPresent(result::setContentDigests);
         if (request.header(HttpHeaderNames.CONTENT_LENGTH.toString()).isEmpty() && isTransferEncodingChunked(request)) {
           // A stream of unknown length, e.g. of `curl -T -` or a streaming fetch, which was received whole, so its
           // length is known now. Whether the operation accepts it is up to the operation, see

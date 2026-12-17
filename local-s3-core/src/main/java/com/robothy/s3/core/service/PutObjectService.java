@@ -61,7 +61,7 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
     RequestChecksum checksum = options.getChecksum();
     CheckSumAlgorithm algorithm = Objects.isNull(checksum) ? Checksums.DEFAULT_ALGORITHM : checksum.algorithm();
     StoredContent content = storeContent(options.getContent(), options.getContentFile(), options.getHeapContent(),
-        algorithm);
+        options.getContentDigests(), algorithm);
     Long fileId = content.fileId();
     return deliverChangesAfter(() -> {
       try {

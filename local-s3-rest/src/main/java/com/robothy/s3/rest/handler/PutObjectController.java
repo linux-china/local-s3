@@ -54,6 +54,7 @@ class PutObjectController extends ObjectHttpRequestHandler {
         .content(decodedBody.getDecodedBody())
         .contentFile(decodedBody.getBodyFile())
         .heapContent(decodedBody.getHeapContent())
+        .contentDigests(decodedBody.getContentDigests())
         .contentMd5(RequestUtils.contentMd5(request))
         .checksum(ChecksumHeaders.fromRequest(request, decodedBody))
         .tagging(RequestUtils.extractTagging(request).orElse(null))

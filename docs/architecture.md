@@ -54,7 +54,12 @@ socket ─▶ event loop (Netty)                                  ─▶ executo
   small `/tmp` of a CI container, nor is held twice. Its declared length is reserved in the budget of the storage
   (`maxInMemoryBytes`) before `100 Continue` is sent, so a body that can't fit is answered `507 InsufficientStorage`
   before it is uploaded. A body of another method, one whose length isn't declared, or one larger than 2 GiB, is
-  still buffered in a file of the default temporary directory.
+  still buffered in a file of the default temporary directory. Whether in a file or in the heap, the large body of a
+  `PUT`, other than an append, is measured while it is written, by the executor and alongside the receiving of the
+  rest: its length, its MD5, which is its ETag, the checksum that the request names, or else the default one
+  (`CRC64NVME`), and the SHA-256 of a signed payload, i.e. one whose `x-amz-content-sha256` is a hash, which the
+  signature is verified with. Neither verifying nor storing it reads the body again; only a checksum that the request
+  doesn't name, e.g. that of the multipart upload a part belongs to, is computed by reading the body once more.
 + **Verification before the body.** The signature of a request with a body is verified from its head, before
   `100 Continue` is sent, so a request that fails anyway is never uploaded. A browser form upload is the exception:
   its credentials are fields of the body, so `PostObjectController` verifies them once the body is received.

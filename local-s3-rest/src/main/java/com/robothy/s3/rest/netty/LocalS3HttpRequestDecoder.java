@@ -2,11 +2,15 @@ package com.robothy.s3.rest.netty;
 
 import com.robothy.s3.core.exception.LocalS3Exception;
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.Checksums;
+import com.robothy.s3.core.util.ContentDigests;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.netty.utils.RequestTargets;
 import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.constants.AmzHeaderValues;
+import com.robothy.s3.rest.utils.ChecksumHeaders;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.datatypes.response.S3Error;
 import io.netty.buffer.ByteBuf;
@@ -38,6 +42,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,8 +50,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.LongFunction;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
@@ -76,6 +83,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private static final Logger log = LoggerFactory.getLogger(LocalS3HttpRequestDecoder.class);
 
   static final String BODY_FILE_PREFIX = "locals3-body-";
+
+  /**
+   * The {@code x-amz-content-sha256} of a signed payload: the hex encoded SHA-256 of the body as it is received.
+   */
+  private static final Pattern PAYLOAD_HASH = Pattern.compile("[0-9a-fA-F]{64}");
 
   private final long maxRequestBodySize;
 
@@ -123,6 +135,12 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * The {@code x-amz-decoded-content-length} of the {@code aws-chunked} body of the current request.
    */
   private long decodedContentLength;
+
+  /**
+   * The algorithms of the checksums that a large body of the current request is measured with while it is written,
+   * besides its MD5 digest; {@code null} if it isn't measured, since it isn't the content of an upload.
+   */
+  private Set<CheckSumAlgorithm> digestAlgorithms;
 
   /**
    * Buffers the body on the heap until it is written to {@link #bodyFile}.
@@ -506,6 +524,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
         .path(queryStringDecoder.path())
         .params(new HashMap<>(queryStringDecoder.parameters()));
 
+    digestAlgorithms = null;
     if (hasBody(request, contentLength)) {
       RouterHttpRequest head = builder.build();
       RequestHeadVerifier.Outcome outcome = headVerifier.verifyHead(head);
@@ -525,6 +544,18 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       headState = outcome instanceof RequestHeadVerifier.Accepted accepted ? accepted.state() : null;
       decodedContentLength = decodedLength;
       chunkSignatures = decodedContentLength < 0 ? null : headVerifier.chunkSignatures(head, headState);
+      // The body of a PUT is the content that PutObject and UploadPart store, which is then not read again to be
+      // measured, nor to be verified against the hash of a signed payload. Another body is parsed, e.g. of a browser
+      // form upload, and an append is read to be copied, so measuring them would be wasted. The content is stored with
+      // the checksum that the request names, or else the default one, and every checksum computed adds to the time the
+      // body takes to be received.
+      if (HttpMethod.PUT.equals(request.method()) && head.header(AmzHeaderNames.X_AMZ_WRITE_OFFSET_BYTES).isEmpty()) {
+        Set<CheckSumAlgorithm> named = ChecksumHeaders.namedAlgorithms(head);
+        digestAlgorithms = named.isEmpty() ? EnumSet.of(Checksums.DEFAULT_ALGORITHM) : EnumSet.copyOf(named);
+        if (head.header(AmzHeaderNames.X_AMZ_CONTENT_SHA256).filter(PAYLOAD_HASH.asMatchPredicate()).isPresent()) {
+          digestAlgorithms.add(CheckSumAlgorithm.SHA256);
+        }
+      }
     }
 
     // No component limit: consolidating the components of a large body would copy it over and over.
@@ -646,9 +677,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
         bodyFileFailed(ctx, cause);
       }
     };
+    ContentDigests.Accumulator digests = digestAlgorithms == null ? null
+        : ContentDigests.accumulator(digestAlgorithms);
     RequestBodyFile file = heapWriter == null
-        ? new RequestBodyFile(bodyFileExecutor, ctx.executor(), bodyFileDirectory, listener, decoder)
-        : new RequestBodyFile(bodyFileExecutor, ctx.executor(), listener, decoder, heapWriter);
+        ? new RequestBodyFile(bodyFileExecutor, ctx.executor(), bodyFileDirectory, listener, decoder, digests)
+        : new RequestBodyFile(bodyFileExecutor, ctx.executor(), listener, decoder, heapWriter, digests);
     bodyFile = file;
     CompositeByteBuf buffered = body;
     body = null;

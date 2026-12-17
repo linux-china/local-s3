@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.s3.core.exception.S3ErrorCode;
+import com.robothy.s3.core.util.Checksums;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.s3.rest.model.request.DecodedAmzRequestBody;
 import com.robothy.s3.rest.utils.RequestUtils;
 import io.netty.buffer.ByteBuf;
@@ -141,6 +143,79 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
     assertEquals(bodyFiles, countBodyFiles());
   }
 
+  /**
+   * The large body of a {@code PUT} is measured while it is written, with the checksums that its head names, so that
+   * storing it doesn't read it again; see {@code docs/architecture.md#the-path-of-a-request}.
+   */
+  @Test
+  void measuresTheLargeBodyOfAPutWithTheChecksumsItNames() throws IOException {
+    byte[] content = randomBytes(100);
+    DefaultHttpRequest head = request(content.length);
+    head.headers().set("x-amz-checksum-sha256", "ignored")
+        .set("x-amz-sdk-checksum-algorithm", "SHA1")
+        .set("x-amz-trailer", "x-amz-checksum-crc32c, x-amz-checksum-nothing");
+    channel.writeInbound(head, content(content, 0, 30), last(content, 30, 100));
+
+    RouterHttpRequest request = channel.<ReceivedRequest>readInbound().request();
+    try {
+      DecodedAmzRequestBody decoded = RequestUtils.getBody(request);
+      assertEquals(RequestBodies.file(request.getBody()).orElseThrow(), decoded.getBodyFile());
+      RequestBodyFileTest.assertDigestsOf(content, decoded.getContentDigests(), CheckSumAlgorithm.SHA256,
+          CheckSumAlgorithm.SHA1, CheckSumAlgorithm.CRC32C);
+      assertTrue(decoded.getContentDigests().checksum(Checksums.DEFAULT_ALGORITHM).isEmpty(),
+          "The content is stored with a checksum that the request names, so the default one isn't computed.");
+      assertTrue(decoded.getContentDigests().checksum(CheckSumAlgorithm.CRC32).isEmpty());
+    } finally {
+      request.getBody().release();
+    }
+  }
+
+  /**
+   * The SHA-256 of a signed payload is measured as well, which its {@code x-amz-content-sha256} is verified with, and
+   * the default checksum of a body that names none.
+   */
+  @Test
+  void measuresTheSha256OfASignedPayload() throws IOException {
+    byte[] content = randomBytes(100);
+    DefaultHttpRequest head = request(content.length);
+    head.headers().set("x-amz-content-sha256", "A".repeat(64));
+    channel.writeInbound(head, last(content, 0, content.length));
+
+    ByteBuf body = readBody();
+    try {
+      RequestBodyFileTest.assertDigestsOf(content, RequestBodies.contentDigests(body).orElseThrow(),
+          Checksums.DEFAULT_ALGORITHM, CheckSumAlgorithm.SHA256);
+    } finally {
+      body.release();
+    }
+  }
+
+  /**
+   * The body of another method is parsed rather than stored as it is, e.g. a browser form upload, an append is read to
+   * be copied, and a small body is stored in one pass anyway: none is measured while it is received.
+   */
+  @Test
+  void measuresNeitherTheLargeBodyOfAnotherMethodNorAnAppendNorASmallBody() {
+    byte[] content = randomBytes(100);
+    DefaultHttpRequest post = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.POST, "/bucket");
+    HttpUtil.setContentLength(post, content.length);
+    channel.writeInbound(post, last(content, 0, content.length));
+    DefaultHttpRequest append = request(content.length);
+    append.headers().set("x-amz-write-offset-bytes", 0);
+    channel.writeInbound(append, last(content, 0, content.length));
+    channel.writeInbound(request(FILE_THRESHOLD), last(content, 0, FILE_THRESHOLD));
+
+    for (int i = 0; i < 3; i++) {
+      RouterHttpRequest request = channel.<ReceivedRequest>readInbound().request();
+      try {
+        assertTrue(RequestBodies.contentDigests(request.getBody()).isEmpty(), request.getMethod().name());
+        assertNull(RequestUtils.getBody(request).getContentDigests());
+      } finally {
+        request.getBody().release();
+      }
+    }
+  }
+
   @Test
   void exposesNoFileOfABodyOnTheHeap() {
     byte[] content = randomBytes(FILE_THRESHOLD);
@@ -222,6 +297,8 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
     try {
       assertInstanceOf(MappedFileByteBuf.class, body);
       assertArrayEquals(content, bytes(body), "The bytes buffered before are moved to the file.");
+      RequestBodyFileTest.assertDigestsOf(content, RequestBodies.contentDigests(body).orElseThrow(),
+          Checksums.DEFAULT_ALGORITHM);
     } finally {
       body.release();
     }
@@ -393,6 +470,7 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
 
       DecodedAmzRequestBody decoded = RequestUtils.getBody(request);
       assertEquals(RequestBodies.file(body).orElseThrow(), decoded.getBodyFile(), "The storage can take it over.");
+      RequestBodyFileTest.assertDigestsOf(content, decoded.getContentDigests(), CheckSumAlgorithm.CRC32);
       assertEquals(content.length, decoded.getDecodedContentLength());
       assertEquals("AAAAAA==", decoded.trailingHeader("x-amz-checksum-crc32").orElseThrow(),
           "The trailer is known before the body is read.");

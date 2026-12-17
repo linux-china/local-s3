@@ -1,6 +1,7 @@
 package com.robothy.s3.rest.netty;
 
 import com.robothy.s3.core.storage.HeapContent;
+import com.robothy.s3.core.util.ContentDigests;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
@@ -27,7 +28,12 @@ final class HeapBodyByteBuf extends CompositeByteBuf {
    */
   private final Map<String, String> awsChunkedTrailer;
 
-  HeapBodyByteBuf(HeapContent content, Map<String, String> awsChunkedTrailer) {
+  /**
+   * The digests of the content, measured while it was received; {@code null} if it wasn't measured.
+   */
+  private final ContentDigests contentDigests;
+
+  HeapBodyByteBuf(HeapContent content, Map<String, String> awsChunkedTrailer, ContentDigests contentDigests) {
     List<ByteBuffer> buffers = content.buffers();
     ByteBuf[] views = new ByteBuf[buffers.size()];
     for (int i = 0; i < views.length; i++) {
@@ -36,6 +42,7 @@ final class HeapBodyByteBuf extends CompositeByteBuf {
     super(UnpooledByteBufAllocator.DEFAULT, false, Integer.MAX_VALUE, views);
     this.content = content;
     this.awsChunkedTrailer = awsChunkedTrailer;
+    this.contentDigests = contentDigests;
   }
 
   HeapContent content() {
@@ -44,6 +51,10 @@ final class HeapBodyByteBuf extends CompositeByteBuf {
 
   Map<String, String> awsChunkedTrailer() {
     return awsChunkedTrailer;
+  }
+
+  ContentDigests contentDigests() {
+    return contentDigests;
   }
 
   @Override

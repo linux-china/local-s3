@@ -8,6 +8,8 @@ import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.rest.handler.AwsSignatureV4Verifier.VerificationResult;
 import com.robothy.s3.rest.netty.ChunkSignatures;
 import com.robothy.s3.rest.netty.RequestBodies;
+import com.robothy.s3.core.util.ContentDigests;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
@@ -188,10 +190,39 @@ class AwsSignatureV4VerifierTest {
         verifyFileBody(directory, chunked, path, Arrays.copyOf(encoded, encoded.length - 100)).errorCode());
   }
 
+  /**
+   * The SHA-256 of a large body that was measured while it was received is the hash that the payload is verified with,
+   * so the body isn't read again; see {@code docs/architecture.md#the-path-of-a-request}.
+   */
+  @Test
+  void verifiesThePayloadHashWithTheMeasuredOne(@TempDir Path directory) throws IOException {
+    Map<String, String> headers = putObjectHeaders();
+    byte[] tampered = "Welcome to Amazon S4.".getBytes(StandardCharsets.UTF_8);
+
+    assertTrue(verifyFileBody(directory, headers, PUT_OBJECT_PATH, tampered,
+        measured(PUT_OBJECT_CONTENT, CheckSumAlgorithm.SHA256)).authenticated(), "The file isn't read.");
+    assertEquals(S3ErrorCode.XAmzContentSHA256Mismatch, verifyFileBody(directory, headers, PUT_OBJECT_PATH,
+        PUT_OBJECT_CONTENT, measured(tampered, CheckSumAlgorithm.SHA256)).errorCode());
+    assertEquals(S3ErrorCode.XAmzContentSHA256Mismatch, verifyFileBody(directory, headers, PUT_OBJECT_PATH, tampered,
+        measured(PUT_OBJECT_CONTENT, CheckSumAlgorithm.CRC32)).errorCode(),
+        "A body measured without its SHA-256 is read for it.");
+  }
+
+  private static ContentDigests measured(byte[] content, CheckSumAlgorithm algorithm) {
+    ContentDigests.Accumulator accumulator = ContentDigests.accumulator(List.of(algorithm));
+    accumulator.update(content, 0, content.length);
+    return accumulator.finish();
+  }
+
   private VerificationResult verifyFileBody(Path directory, Map<String, String> headers, String path,
                                             byte[] content) throws IOException {
+    return verifyFileBody(directory, headers, path, content, null);
+  }
+
+  private VerificationResult verifyFileBody(Path directory, Map<String, String> headers, String path,
+                                            byte[] content, ContentDigests digests) throws IOException {
     Path file = Files.write(Files.createTempFile(directory, "body", ".tmp"), content);
-    ByteBuf body = RequestBodies.fileBody(file);
+    ByteBuf body = RequestBodies.fileBody(file, digests);
     try {
       return verifier.verify(RouterHttpRequest.builder().method(HttpMethod.PUT).uri(path).path(path)
           .httpVersion(HttpVersion.HTTP_1_1).headers(new HashMap<>(headers)).params(new HashMap<>()).body(body)

@@ -9,6 +9,8 @@ import com.robothy.s3.rest.LocalS3Config;
 import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.constants.AmzHeaderValues;
 import com.robothy.s3.rest.netty.ChunkSignatures;
+import com.robothy.s3.rest.netty.RequestBodies;
+import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import java.io.ByteArrayOutputStream;
@@ -351,18 +353,31 @@ final class AwsSignatureV4Verifier {
     if (!hashOfBody && !chunked && !chunkedWithTrailer) {
       return VerificationResult.success();
     }
+    // A large body was measured while it was received. A signed payload isn't aws-chunked, so it was measured as it
+    // was received.
+    Optional<byte[]> measured = hashOfBody
+        ? RequestBodies.contentDigests(body).flatMap(digests -> digests.checksum(CheckSumAlgorithm.SHA256))
+        : Optional.empty();
+    if (measured.isPresent()) {
+      return payloadHashResult(payloadHash, HexFormat.of().formatHex(measured.get()));
+    }
     try (PayloadBytes bytes = PayloadBytes.of(body)) {
       if (hashOfBody) {
-        // The signature is valid, but the body isn't the one it was calculated for: Amazon S3 tells this apart from a
-        // signature mismatch, with the two hashes, so that the client isn't sent looking for a wrong key.
-        String computed = sha256Hex(bytes);
-        return secureEquals(payloadHash, computed) ? VerificationResult.success()
-            : VerificationResult.contentSha256Mismatch(payloadHash, computed);
+        return payloadHashResult(payloadHash, sha256Hex(bytes));
       }
       boolean verified = verifyChunkSignatures(bytes, head.signingKey(), head.amzDate(), head.scope(),
           head.seedSignature(), chunkedWithTrailer, chunkedWithTrailer ? head.trailerHeaderNames() : null);
       return verified ? VerificationResult.success() : signatureMismatch();
     }
+  }
+
+  /**
+   * The signature is valid, but the body may not be the one it was calculated for: Amazon S3 tells this apart from a
+   * signature mismatch, with the two hashes, so that the client isn't sent looking for a wrong key.
+   */
+  private static VerificationResult payloadHashResult(String payloadHash, String computed) {
+    return secureEquals(payloadHash, computed) ? VerificationResult.success()
+        : VerificationResult.contentSha256Mismatch(payloadHash, computed);
   }
 
   /**
