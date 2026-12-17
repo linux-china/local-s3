@@ -10,6 +10,7 @@ import com.robothy.s3.core.event.S3Change;
 import com.robothy.s3.core.event.S3ChangePublisher;
 import com.robothy.s3.core.event.S3ChangeType;
 import com.robothy.s3.core.exception.BucketNotExistException;
+import com.robothy.s3.core.exception.ChangeNotDurableException;
 import com.robothy.s3.core.service.locks.BucketLock;
 import com.robothy.s3.core.storage.MetadataStore;
 import com.robothy.s3.core.storage.Storage;
@@ -418,26 +419,56 @@ class DefaultBucketGuardTest {
 
   /**
    * If the metadata can't be made durable, it isn't known whether it reached the disk, and the service serves it
-   * either way: the content it references and the content it doesn't reference anymore are both kept.
+   * either way: the content it references and the content it doesn't reference anymore are both kept, and the failure
+   * tells the caller to keep what it stored for the change as well.
    */
   @Test
   void aFailedSyncKeepsTheContent() {
     storage.put(1L, "old".getBytes());
+    IllegalStateException diskFull = new IllegalStateException("The disk is full.");
     store.onSync = () -> {
-      throw new IllegalStateException("The disk is full.");
+      throw diskFull;
     };
 
-    assertThrows(IllegalStateException.class, () -> guard.change("bucket", BucketGuard.Change.UPDATE, () -> {
-      storage.put(2L, "new".getBytes());
-      return storage.delete(1L);
-    }));
+    ChangeNotDurableException thrown = assertThrows(ChangeNotDurableException.class,
+        () -> guard.change("bucket", BucketGuard.Change.UPDATE, () -> {
+          storage.put(2L, "new".getBytes());
+          return storage.delete(1L);
+        }));
 
+    assertSame(diskFull, thrown.getCause());
     assertTrue(storage.isExist(1L));
     assertTrue(storage.isExist(2L));
+    assertEquals(List.of(), reloaded, "The change is served, so the metadata isn't reloaded.");
     // The transaction was ended: the next change of the thread starts one of its own, and deletes what it deletes.
     store.onSync = () -> { };
     guard.change("bucket", BucketGuard.Change.UPDATE, () -> storage.delete(1L));
     assertFalse(storage.isExist(1L));
+  }
+
+  /**
+   * Whatever fails the sync, an {@linkplain Error} too, and whether or not the guard has a storage, the caller is told
+   * that the change wasn't undone.
+   */
+  @Test
+  void anyFailureOfTheSyncIsReportedAsAChangeThatIsntDurable() {
+    StackOverflowError error = new StackOverflowError();
+    store.onSync = () -> {
+      throw error;
+    };
+    assertSame(error, assertThrows(ChangeNotDurableException.class,
+        () -> guard.change("bucket", BucketGuard.Change.UPDATE, () -> null)).getCause());
+
+    RecordingStore otherStore = new RecordingStore();
+    IllegalStateException diskFull = new IllegalStateException("The disk is full.");
+    otherStore.onSync = () -> {
+      throw diskFull;
+    };
+    DefaultBucketGuard<String> withoutStorage = new DefaultBucketGuard<>(BucketLock.create(),
+        bucketName -> "metadata of " + bucketName, otherStore, null, reloaded::add);
+    assertSame(diskFull, assertThrows(ChangeNotDurableException.class,
+        () -> withoutStorage.change("bucket", BucketGuard.Change.UPDATE, () -> null)).getCause());
+    assertEquals(List.of(), reloaded);
   }
 
   private static S3Change objectCreated(String operation, String key) {

@@ -142,6 +142,14 @@ If the operation or the persistence fails:
 Deleting only after the metadata is persisted means that persisted metadata never references a deleted object, even if
 the process dies in between; at worst an unreferenced file is left behind.
 
+If the commit that makes a persisted change durable fails (`MetadataStore.sync()` of a `DURABLE` service, e.g. on a
+full disk), the change is already in the store and in memory, and is served from then on, whether or not it reached the
+file. Nothing is undone and nothing is deleted: neither the objects that the change deleted, nor those it references,
+including the content that the operation stored before it took the lock, e.g. the body of a `PutObject` or an
+`UploadPart`, or the payload of a `PutObjectAnnotation`. The request fails with a `ChangeNotDurableException`, which
+answers `500 InternalError`, and its change events are dropped like those of any failed change. What is left
+unreferenced is deleted when the data directory is opened next.
+
 Deleting content that is already gone, e.g. a content file removed by hand or a data directory copied in part, logs a
 warning and counts as deleted, so the key that references it can still be deleted or overwritten, and its multipart
 uploads aborted or expired. Reading such content still fails: a request answers `500 InternalError`, and the error log

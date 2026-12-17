@@ -1,6 +1,7 @@
 package com.robothy.s3.core.service;
 
 import com.robothy.s3.core.event.S3ChangePublisher;
+import com.robothy.s3.core.exception.ChangeNotDurableException;
 import com.robothy.s3.core.exception.LocalS3Exception;
 import com.robothy.s3.core.exception.vectors.LocalS3VectorException;
 import com.robothy.s3.core.model.internal.BucketChangeScope;
@@ -114,7 +115,7 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
       boolean ownsTransaction = storage != null && storage.begin();
       T result = write(bucketName,
           () -> changing(bucketName, () -> invokeAndPersist(bucketName, change, operation, ownsTransaction)));
-      sync(ownsTransaction);
+      sync(bucketName, ownsTransaction);
       return result;
     }));
   }
@@ -136,10 +137,12 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
    * bucket, which would otherwise append a chunk each. The change is visible to other requests from the moment the
    * lock is released, and is made durable before its own request is answered.
    *
+   * @param bucketName the bucket that the change changed.
    * @param ownsTransaction whether the change started the transaction of the storage; a change nested in another
    *     one leaves both to the outer one.
+   * @throws ChangeNotDurableException if the store fails to make the change durable.
    */
-  private void sync(boolean ownsTransaction) {
+  private void sync(String bucketName, boolean ownsTransaction) {
     if (storage != null && !ownsTransaction) {
       return;
     }
@@ -151,7 +154,9 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
         // data it references and the data it no longer does.
         storage.abandon();
       }
-      throw e;
+      // An Error too: the caller tells this failure from one that undid the change by its type, so that it keeps the
+      // content it stored for the change, e.g. the body of a PutObject.
+      throw new ChangeNotDurableException(bucketName, e);
     }
     if (ownsTransaction) {
       bucketMetaStore.whenDurable(storage.commitLater());
@@ -181,7 +186,7 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
 
   /**
    * Run an operation that changes a bucket and persist the bucket. Objects that the operation deletes are only deleted
-   * after the metadata is persisted and made durable, see {@linkplain #sync(boolean)}. If the operation or the
+   * after the metadata is persisted and made durable, see {@linkplain #sync(String, boolean)}. If the operation or the
    * persistence fails, the objects written by the operation are deleted.
    *
    * <p>A {@linkplain LocalS3Exception} or a {@linkplain LocalS3VectorException} thrown by the operation rejects the

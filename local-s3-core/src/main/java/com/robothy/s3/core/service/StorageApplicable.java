@@ -1,5 +1,6 @@
 package com.robothy.s3.core.service;
 
+import com.robothy.s3.core.exception.ChangeNotDurableException;
 import com.robothy.s3.core.storage.HeapContent;
 import com.robothy.s3.core.storage.Storage;
 import com.robothy.s3.core.util.Checksums;
@@ -93,10 +94,16 @@ public interface StorageApplicable {
    * Delete content that was stored for a request that failed afterwards. Within a storage transaction, the
    * transaction deletes it when it is rolled back.
    *
+   * <p>A change that failed to be made durable is served all the same, and may be on the disk: the content it
+   * references is kept, see {@code docs/architecture.md#a-change}.
+   *
    * @param fileId the ID of the stored content.
    * @param cause the failure of the request, to which a failure to delete the content is added.
    */
   default void discardStoredContent(Long fileId, Throwable cause) {
+    if (cause instanceof ChangeNotDurableException) {
+      return;
+    }
     try {
       if (storage().isExist(fileId)) {
         storage().delete(fileId);

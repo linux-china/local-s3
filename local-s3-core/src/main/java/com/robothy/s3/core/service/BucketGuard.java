@@ -80,6 +80,8 @@ public interface BucketGuard {
    * @param change how the operation changes the bucket.
    * @param operation the operation.
    * @return the result of the operation.
+   * @throws com.robothy.s3.core.exception.ChangeNotDurableException if the change was persisted but couldn't be made
+   *     durable: it isn't undone, and nothing that it references or deleted is deleted.
    */
   <T> T change(String bucketName, Change change, Supplier<T> operation);
 
