@@ -53,7 +53,7 @@ final class FileSystemLocalS3Manager implements LocalS3Manager {
     this.storage = new TransactionalStorage(
         Storage.createPersistent(Paths.get(dataDirectory.toAbsolutePath().toString(), STORAGE_DIRECTORY)));
     this.bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
-        bucketName -> s3Metadata.getBucketMetadata(bucketName).get(), bucketMetaStore, storage,
+        bucketName -> s3Metadata.getBucketMetadata(bucketName).orElse(null), bucketMetaStore, storage,
         this::reloadBucketMetadata);
     this.bucketService = createBucketService();
     this.objectService = createObjectService();

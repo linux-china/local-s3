@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.robothy.s3.core.event.S3ChangeListener;
 import com.robothy.s3.core.event.S3ChangePublisher;
 import com.robothy.s3.core.model.BucketLifecycleConfiguration;
 import com.robothy.s3.core.model.answers.LifecycleActionAns;
@@ -12,15 +13,21 @@ import com.robothy.s3.core.model.internal.LocalS3Metadata;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
 import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
+import com.robothy.s3.core.service.manager.LocalS3Manager;
 import com.robothy.s3.core.storage.Storage;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A run on a bucket with more keys than a batch holds the write lock of the bucket once per batch.
@@ -89,6 +96,44 @@ class LifecycleExecutionServiceTest {
     assertTrue(actions.stream().allMatch(a -> a.type() == LifecycleActionAns.Type.OBJECT_EXPIRED));
     assertEquals(EXPIRING - expired + 1, bucket().getObjectMap().size());
     assertFalse(bucket().getUploads().isEmpty());
+  }
+
+  /**
+   * The guard of a manager persists the bucket after each batch, which the in-memory guard of the other tests doesn't.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void stopsOnceTheBucketIsDeletedBetweenBatches(boolean persistent, @TempDir Path dataPath) {
+    LocalS3Manager manager = persistent
+        ? LocalS3Manager.createFileSystemS3Manager(dataPath)
+        : LocalS3Manager.createInMemoryS3Manager();
+    try {
+      BucketService buckets = manager.bucketService();
+      ObjectService objects = manager.objectService();
+      buckets.createBucket(BUCKET);
+      // A full first batch, which empties the bucket, so that the bucket can be deleted before the next one.
+      for (int i = 0; i < LifecycleExecutionService.LIFECYCLE_BATCH_SIZE; i++) {
+        byte[] content = {1};
+        objects.putObject(BUCKET, "tmp/" + i, PutObjectOptions.builder()
+            .content(new ByteArrayInputStream(content)).size(content.length).build());
+      }
+      buckets.putBucketLifecycleConfiguration(BUCKET, CONFIGURATION, null);
+      AtomicBoolean deleted = new AtomicBoolean();
+      S3ChangeListener deleteBucket = change -> {
+        if (deleted.compareAndSet(false, true)) {
+          buckets.deleteBucket(BUCKET);
+        }
+      };
+      manager.addChangeListener(deleteBucket);
+
+      List<LifecycleActionAns> actions = objects.applyLifecycle(BUCKET, Instant.now().plus(Duration.ofDays(3)));
+
+      assertTrue(deleted.get());
+      assertEquals(LifecycleExecutionService.LIFECYCLE_BATCH_SIZE, actions.size());
+      assertTrue(manager.bucketService().listBuckets().isEmpty());
+    } finally {
+      manager.close();
+    }
   }
 
   @Test

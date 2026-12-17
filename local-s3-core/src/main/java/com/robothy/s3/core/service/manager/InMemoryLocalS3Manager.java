@@ -52,7 +52,7 @@ final class InMemoryLocalS3Manager implements LocalS3Manager {
    * undone from what the bucket recorded of it instead of reloaded.
    */
   private final BucketGuard bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
-      bucketName -> data.metadata().getBucketMetadata(bucketName).get(), new HeapBucketMetadataStore(),
+      bucketName -> data.metadata().getBucketMetadata(bucketName).orElse(null), new HeapBucketMetadataStore(),
       new CurrentStorageTransactions(), null, this::recordChange);
 
   private static final InitialDataCache cache = new InitialDataCache();

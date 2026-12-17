@@ -47,7 +47,8 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
    * Create a guard.
    *
    * @param bucketLock the bucket locks, shared by all services of the same LocalS3 service.
-   * @param bucketMetadataLoader loads the in-memory metadata of a bucket; {@code null} if nothing is persisted.
+   * @param bucketMetadataLoader loads the in-memory metadata of a bucket, or {@code null} if the bucket doesn't exist;
+   *     {@code null} if nothing is persisted.
    * @param bucketMetaStore persists bucket metadata; {@code null} to not persist.
    * @param storage the storage of the service, whose deletions wait for the bucket to be persisted; {@code null} if
    *     data is deleted immediately.
@@ -64,7 +65,8 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
    * Create a guard that undoes a failed change in memory.
    *
    * @param bucketLock the bucket locks, shared by all services of the same LocalS3 service.
-   * @param bucketMetadataLoader loads the in-memory metadata of a bucket; {@code null} if nothing is persisted.
+   * @param bucketMetadataLoader loads the in-memory metadata of a bucket, or {@code null} if the bucket doesn't exist;
+   *     {@code null} if nothing is persisted.
    * @param bucketMetaStore persists bucket metadata; {@code null} to not persist.
    * @param storage the storage of the service, whose deletions wait for the bucket to be persisted; {@code null} if
    *     data is deleted immediately.
@@ -216,7 +218,16 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
 
   private void persistBucket(String bucketName, Change change) {
     switch (change) {
-      case CREATE, UPDATE -> bucketMetaStore.store(bucketName, bucketMetadataLoader.apply(bucketName));
+      case CREATE -> bucketMetaStore.store(bucketName, Objects.requireNonNull(bucketMetadataLoader.apply(bucketName),
+          () -> "Bucket " + bucketName + " wasn't created."));
+      case UPDATE -> {
+        // An update may find the bucket deleted while it didn't hold the lock, e.g. a later batch of a lifecycle run,
+        // and change nothing: the deletion persisted the bucket already.
+        M bucketMetadata = bucketMetadataLoader.apply(bucketName);
+        if (Objects.nonNull(bucketMetadata)) {
+          bucketMetaStore.store(bucketName, bucketMetadata);
+        }
+      }
       case DELETE -> bucketMetaStore.delete(bucketName);
     }
   }

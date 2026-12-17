@@ -99,6 +99,18 @@ class DefaultBucketGuardTest {
   }
 
   @Test
+  void anUpdateThatFindsTheBucketDeletedPersistsNothing() {
+    DefaultBucketGuard<String> deleted = new DefaultBucketGuard<>(BucketLock.create(), bucketName -> null, store,
+        storage, reloaded::add);
+
+    assertEquals("done", deleted.change("bucket", BucketGuard.Change.UPDATE, () -> "done"));
+    assertEquals(List.of("sync"), store.operations);
+    assertTrue(reloaded.isEmpty());
+    assertThrows(NullPointerException.class, () -> deleted.change("bucket", BucketGuard.Change.CREATE, () -> null),
+        "A created bucket exists.");
+  }
+
+  @Test
   void deletesObjectsOnlyOnceTheBucketIsPersisted() {
     Long id = storage.put("Hello".getBytes());
     guard.change("bucket", BucketGuard.Change.UPDATE, () -> {

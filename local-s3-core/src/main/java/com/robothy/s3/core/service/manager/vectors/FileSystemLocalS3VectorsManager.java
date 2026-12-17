@@ -58,7 +58,7 @@ final class FileSystemLocalS3VectorsManager implements LocalS3VectorsManager {
     TransactionalVectorStorage vectorStorage = new TransactionalVectorStorage(
         VectorStorage.createFileSystem(LocalS3VectorsManager.vectorStorageDirectory(dataPath)));
     BucketGuard bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
-        bucketName -> vectorsMetadata.getVectorBucketMetadata(bucketName).get(), metadataStore, vectorStorage,
+        bucketName -> vectorsMetadata.getVectorBucketMetadata(bucketName).orElse(null), metadataStore, vectorStorage,
         this::reloadVectorBucketMetadata);
     this.s3VectorsService = S3VectorsService.create(vectorsMetadata, vectorStorage, bucketGuard);
   }
