@@ -155,6 +155,9 @@ including the content that the operation stored before it took the lock, e.g. th
 answers `500 InternalError`, and its change events are dropped like those of any failed change. What is left
 unreferenced is deleted when the data directory is opened next.
 
+A change that fails in any other way, e.g. once its bucket is persisted and before it is made durable, ends its
+transaction as well, and deletes nothing: the persisted bucket may reference the objects written during it.
+
 Deleting content that is already gone, e.g. a content file removed by hand or a data directory copied in part, logs a
 warning and counts as deleted, so the key that references it can still be deleted or overwritten, and its multipart
 uploads aborted or expired. Reading such content still fails: a request answers `500 InternalError`, and the error log

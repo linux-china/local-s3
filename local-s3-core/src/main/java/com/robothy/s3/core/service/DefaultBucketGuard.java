@@ -112,11 +112,17 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
       if (Objects.isNull(bucketMetaStore)) {
         return write(bucketName, () -> changing(bucketName, operation));
       }
-      boolean ownsTransaction = storage != null && storage.begin();
-      T result = write(bucketName,
-          () -> changing(bucketName, () -> invokeAndPersist(bucketName, change, operation, ownsTransaction)));
-      sync(bucketName, ownsTransaction);
-      return result;
+      Transaction transaction = storage != null && storage.begin() ? new Transaction() : null;
+      try {
+        T result = write(bucketName,
+            () -> changing(bucketName, () -> invokeAndPersist(bucketName, change, operation, transaction)));
+        sync(bucketName, transaction);
+        return result;
+      } finally {
+        if (transaction != null) {
+          transaction.abandonIfOpen();
+        }
+      }
     }));
   }
 
@@ -138,28 +144,28 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
    * lock is released, and is made durable before its own request is answered.
    *
    * @param bucketName the bucket that the change changed.
-   * @param ownsTransaction whether the change started the transaction of the storage; a change nested in another
-   *     one leaves both to the outer one.
+   * @param transaction the transaction of the storage that the change began; {@code null} if there is no storage, or
+   *     if a change that this one is nested in began it, which then syncs the store and ends the transaction.
    * @throws ChangeNotDurableException if the store fails to make the change durable.
    */
-  private void sync(String bucketName, boolean ownsTransaction) {
-    if (storage != null && !ownsTransaction) {
+  private void sync(String bucketName, Transaction transaction) {
+    if (storage != null && transaction == null) {
       return;
     }
     try {
       bucketMetaStore.sync();
     } catch (RuntimeException | Error e) {
-      if (ownsTransaction) {
+      if (transaction != null) {
         // The metadata may or may not have reached the disk, and is what the service serves either way: keep both the
         // data it references and the data it no longer does.
-        storage.abandon();
+        transaction.abandon();
       }
       // An Error too: the caller tells this failure from one that undid the change by its type, so that it keeps the
       // content it stored for the change, e.g. the body of a PutObject.
       throw new ChangeNotDurableException(bucketName, e);
     }
-    if (ownsTransaction) {
-      bucketMetaStore.whenDurable(storage.commitLater());
+    if (transaction != null) {
+      bucketMetaStore.whenDurable(transaction.commitLater());
     }
   }
 
@@ -186,8 +192,8 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
 
   /**
    * Run an operation that changes a bucket and persist the bucket. Objects that the operation deletes are only deleted
-   * after the metadata is persisted and made durable, see {@linkplain #sync(String, boolean)}. If the operation or the
-   * persistence fails, the objects written by the operation are deleted.
+   * after the metadata is persisted and made durable, see {@linkplain #sync(String, Transaction)}. If the operation or
+   * the persistence fails, the objects written by the operation are deleted.
    *
    * <p>A {@linkplain LocalS3Exception} or a {@linkplain LocalS3VectorException} thrown by the operation rejects the
    * request, which services do before they change the metadata, so the in-memory metadata is kept. After any other
@@ -195,20 +201,23 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
    * changes that were made in memory only. A {@linkplain ChangeUndo} undoes every failed change: recording costs it
    * little more than the change, so it doesn't trust the services to reject before they change anything.
    */
-  private <T> T invokeAndPersist(String bucketName, Change change, Supplier<T> operation, boolean ownsTransaction) {
-    ChangeUndo.Recording recording = Objects.isNull(changeUndo) ? null : changeUndo.record(bucketName);
+  private <T> T invokeAndPersist(String bucketName, Change change, Supplier<T> operation, Transaction transaction) {
+    ChangeUndo.Recording recording = null;
     T result;
     try {
+      if (Objects.nonNull(changeUndo)) {
+        recording = changeUndo.record(bucketName);
+      }
       result = operation.get();
     } catch (RuntimeException | Error e) {
-      rollback(ownsTransaction, bucketName, e, !isRejection(e), recording);
+      rollback(transaction, bucketName, e, !isRejection(e), recording);
       throw e;
     }
 
     try {
       persistBucket(bucketName, change);
     } catch (RuntimeException | Error e) {
-      rollback(ownsTransaction, bucketName, e, true, recording);
+      rollback(transaction, bucketName, e, true, recording);
       throw e;
     }
     if (Objects.nonNull(recording)) {
@@ -237,10 +246,10 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
     }
   }
 
-  private void rollback(boolean ownsTransaction, String bucketName, Throwable cause, boolean reloadMetadata,
+  private void rollback(Transaction transaction, String bucketName, Throwable cause, boolean reloadMetadata,
                         ChangeUndo.Recording recording) {
-    if (ownsTransaction) {
-      storage.rollback();
+    if (transaction != null) {
+      transaction.rollback();
     }
     if (Objects.nonNull(recording)) {
       try {
@@ -256,6 +265,43 @@ public final class DefaultBucketGuard<M> implements BucketGuard {
         cause.addSuppressed(e);
       }
     }
+  }
+
+  /**
+   * The transaction of the storage that a change began, which the change ends once, however it fails: left on the
+   * thread, every later change of the thread would take it for the transaction of an outer change, and neither sync
+   * the store nor delete what it deleted.
+   */
+  private final class Transaction {
+
+    private boolean open = true;
+
+    void rollback() {
+      open = false;
+      storage.rollback();
+    }
+
+    void abandon() {
+      open = false;
+      storage.abandon();
+    }
+
+    Runnable commitLater() {
+      open = false;
+      return storage.commitLater();
+    }
+
+    /**
+     * End the transaction if a failure that the change doesn't handle left it open, e.g. one of releasing a lock.
+     * Abandoned rather than rolled back: the failure may come once the bucket is persisted, referencing what the change
+     * wrote.
+     */
+    void abandonIfOpen() {
+      if (open) {
+        abandon();
+      }
+    }
+
   }
 
 }

@@ -471,6 +471,67 @@ class DefaultBucketGuardTest {
     assertEquals(List.of(), reloaded);
   }
 
+  /**
+   * A change that fails before its operation runs, e.g. while it is recorded, ends its transaction like any other
+   * failed change: left on the thread, every later change of the thread would take it for the transaction of an outer
+   * change, and neither sync the store nor delete what it deleted.
+   */
+  @Test
+  void aChangeThatFailsBeforeItsOperationRunsEndsItsTransaction() {
+    IllegalStateException recorded = new IllegalStateException("A change of bucket bucket is recorded already.");
+    DefaultBucketGuard<String> unrecordable = new DefaultBucketGuard<>(BucketLock.create(),
+        bucketName -> "metadata of " + bucketName, store, storage, reloaded::add, bucketName -> {
+          throw recorded;
+        });
+
+    assertSame(recorded, assertThrows(IllegalStateException.class,
+        () -> unrecordable.change("bucket", BucketGuard.Change.UPDATE, () -> {
+          throw new AssertionError("The operation doesn't run.");
+        })));
+
+    Long id = storage.put("content".getBytes());
+    guard.change("bucket", BucketGuard.Change.UPDATE, () -> storage.delete(id));
+    assertFalse(storage.isExist(id), "The next change of the thread begins a transaction of its own, and commits it.");
+    assertEquals(List.of("store bucket", "sync"), store.operations);
+  }
+
+  /**
+   * A change that fails once its bucket is persisted ends its transaction too, but deletes nothing: the persisted
+   * bucket may reference what the change wrote.
+   */
+  @Test
+  void aChangeThatFailsOnceItsBucketIsPersistedEndsItsTransactionAndKeepsTheContent() {
+    IllegalStateException broken = new IllegalStateException("broken");
+    DefaultBucketGuard<String> unforgettable = new DefaultBucketGuard<>(BucketLock.create(),
+        bucketName -> "metadata of " + bucketName, store, storage, reloaded::add,
+        bucketName -> new ChangeUndo.Recording() {
+          @Override
+          public void undo() {
+            throw new AssertionError("A persisted change isn't undone.");
+          }
+
+          @Override
+          public void forget() {
+            throw broken;
+          }
+        });
+    Long kept = storage.put("old".getBytes());
+    List<Long> written = new ArrayList<>();
+
+    assertSame(broken, assertThrows(IllegalStateException.class,
+        () -> unforgettable.change("bucket", BucketGuard.Change.UPDATE, () -> {
+          written.add(storage.put("new".getBytes()));
+          return storage.delete(kept);
+        })));
+
+    assertEquals(List.of("store bucket"), store.operations);
+    assertEquals(List.of(), reloaded);
+    assertTrue(storage.isExist(written.get(0)), "The persisted bucket may reference what the change wrote.");
+    assertTrue(storage.isExist(kept), "Nothing is deleted.");
+    assertTrue(storage.begin(), "The transaction of the change was ended.");
+    storage.abandon();
+  }
+
   private static S3Change objectCreated(String operation, String key) {
     return S3Change.objectVersion(S3ChangeType.OBJECT_CREATED, operation, "bucket", key, null, 0, "etag");
   }
