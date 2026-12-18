@@ -19,7 +19,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import com.robothy.s3.core.util.ObjectKeys;
 import com.robothy.s3.core.util.Strings;
 
 /**
@@ -249,6 +252,9 @@ public class RequestUtils {
       tagSet[i][1] = value;
     }
 
+    // Amazon S3 keeps no order of the header, so the order of the keys, which RGW keeps and s3-tests expects, is as
+    // good as any; see {@code docs/semantics.md#request-validation}.
+    Arrays.sort(tagSet, Comparator.comparing((String[] tag) -> tag[0], ObjectKeys.ORDER));
     return Optional.of(tagSet);
   }
 

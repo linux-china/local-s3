@@ -39,7 +39,22 @@ class RequestUtilsTest {
   void testExtractTaggingReadsATagWithoutEqualsAsAnEmptyValue() {
     String[][] tagArray = RequestUtils.extractTagging(requestWithTagging("foo=bar&bar")).orElseThrow();
 
-    assertArrayEquals(new String[][] {{"foo", "bar"}, {"bar", ""}}, tagArray);
+    assertArrayEquals(new String[][] {{"bar", ""}, {"foo", "bar"}}, tagArray);
+  }
+
+  @Test
+  void testExtractTaggingSortsTheTagsByTheCodePointsOfTheirKeys() {
+    // U+FFFD sorts before the surrogate pair of U+1F600 in code point order, unlike in String#compareTo.
+    String[][] tagArray = RequestUtils.extractTagging(requestWithTagging(
+        "b=1&%F0%9F%98%80=2&a=3&%EF%BF%BD=4&B=5")).orElseThrow();
+
+    assertArrayEquals(new String[][] {
+        {"B", "5"},
+        {"a", "3"},
+        {"b", "1"},
+        {"\uFFFD", "4"},
+        {"\uD83D\uDE00", "2"}
+    }, tagArray);
   }
 
   @Test

@@ -9,6 +9,7 @@ import software.amazon.awssdk.core.sync.ResponseTransformer;
 
 
 import java.util.List;
+import java.util.stream.Collectors;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectTaggingRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
@@ -182,5 +183,41 @@ public class ObjectTaggingIntegrationTest {
     }
     s3.putObjectTagging(b -> b.bucket(bucketName).key(key).tagging(t -> t.tagSet(atTheLimits)));
     assertEquals(10, s3.getObjectTagging(b -> b.bucket(bucketName).key(key)).tagSet().size());
+  }
+
+  /**
+   * The tags of an {@code x-amz-tagging} header are answered in the order of their keys, those of a {@code TagSet} in
+   * its order, see {@code docs/semantics.md#request-validation}.
+   */
+  @LocalS3
+  @Test
+  void answersTheTagsOfAHeaderInTheOrderOfTheirKeys(S3Client s3) {
+    String bucketName = "tag-order-bucket";
+    s3.createBucket(b -> b.bucket(bucketName));
+
+    // The tags of test_put_obj_with_tags of ceph/s3-tests.
+    s3.putObject(b -> b.bucket(bucketName).key("put").tagging("foo=bar&bar"), RequestBody.fromString("Hello"));
+    assertEquals("bar=&foo=bar", tagsOf(s3, bucketName, "put"));
+
+    String uploadId = s3.createMultipartUpload(b -> b.bucket(bucketName).key("upload").tagging("z=1&a=2")).uploadId();
+    String etag = s3.uploadPart(b -> b.bucket(bucketName).key("upload").uploadId(uploadId).partNumber(1),
+        RequestBody.fromString("Hello")).eTag();
+    s3.completeMultipartUpload(b -> b.bucket(bucketName).key("upload").uploadId(uploadId)
+        .multipartUpload(u -> u.parts(CompletedPart.builder().partNumber(1).eTag(etag).build())));
+    assertEquals("a=2&z=1", tagsOf(s3, bucketName, "upload"));
+
+    s3.copyObject(b -> b.sourceBucket(bucketName).sourceKey("put").destinationBucket(bucketName)
+        .destinationKey("copy").taggingDirective(TaggingDirective.REPLACE).tagging("y=1&x=2"));
+    assertEquals("x=2&y=1", tagsOf(s3, bucketName, "copy"));
+
+    s3.putObjectTagging(b -> b.bucket(bucketName).key("put").tagging(t -> t.tagSet(
+        Tag.builder().key("foo").value("bar").build(), Tag.builder().key("bar").value("").build())));
+    assertEquals("foo=bar&bar=", tagsOf(s3, bucketName, "put"));
+  }
+
+  private static String tagsOf(S3Client s3, String bucketName, String key) {
+    return s3.getObjectTagging(b -> b.bucket(bucketName).key(key)).tagSet().stream()
+        .map(tag -> tag.key() + "=" + tag.value())
+        .collect(Collectors.joining("&"));
   }
 }

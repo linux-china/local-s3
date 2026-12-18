@@ -9,7 +9,6 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -40,8 +39,6 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 class S3TestsUnverifiedIntegrationTest {
 
   private static final String MULTIPART_KEY = "mymultipart";
-
-  private static final String TAGGED_KEY = "testtagobj1";
 
   /**
    * The requests of a test of s3-tests.
@@ -107,9 +104,7 @@ class S3TestsUnverifiedIntegrationTest {
               "400 InvalidPart", () -> answer(() -> s3.completeMultipartUpload(request -> request.bucket(bucket)
                   .key(MULTIPART_KEY).uploadId(upload).multipartUpload(parts -> parts.parts(
                       CompletedPart.builder().partNumber(1).eTag(finishedFirst).build(),
-                      CompletedPart.builder().partNumber(1).eTag(finishedLast).build()))))),
-          new Check("test_put_obj_with_tags", "the tags sorted by key: bar=&foo=bar", "foo=bar&bar=",
-              () -> tagsOfObjectTaggedWith(s3, bucket, "foo=bar&bar")));
+                      CompletedPart.builder().partNumber(1).eTag(finishedLast).build()))))));
 
       assertAll(checks.stream().map(Check::executable));
     } finally {
@@ -129,16 +124,6 @@ class S3TestsUnverifiedIntegrationTest {
     return answer(() -> s3.putObjectLockConfiguration(request -> request.bucket(bucket)
         .objectLockConfiguration(configuration -> configuration.objectLockEnabled(ObjectLockEnabled.ENABLED)
             .rule(rule -> rule.defaultRetention(retention -> retention.mode(mode).days(days).years(years))))));
-  }
-
-  /**
-   * Put an object with an {@code x-amz-tagging} header, and answer its tags as {@code GetObjectTagging} lists them.
-   */
-  private static String tagsOfObjectTaggedWith(S3Client s3, String bucket, String tagging) {
-    s3.putObject(request -> request.bucket(bucket).key(TAGGED_KEY).tagging(tagging), RequestBody.fromString("A".repeat(100)));
-    return s3.getObjectTagging(request -> request.bucket(bucket).key(TAGGED_KEY)).tagSet().stream()
-        .map(tag -> tag.key() + "=" + tag.value())
-        .collect(Collectors.joining("&"));
   }
 
   /**

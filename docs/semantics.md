@@ -136,6 +136,10 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   [limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-tagging.html) of Amazon S3: at most 10, each
   with a unique key of 1 to 128 characters and a value of at most 256; otherwise `400 InvalidTag`, and the object keeps
   the tags it has.
++ The tags of an `x-amz-tagging` header, of `PutObject`, `CreateMultipartUpload` or a `CopyObject` with
+  `x-amz-tagging-directive: REPLACE`, are kept, and answered by `GetObjectTagging`, in the order of their keys, which is
+  the order objects are listed in. Amazon S3 doesn't keep the order of the header either, and documents none. The tags
+  of a `TagSet`, of `PutObjectTagging` or the `tagging` field of a form upload, keep the order of the `TagSet`.
 + A `Content-MD5` of `PutObject` or `UploadPart` that isn't the base64 of an MD5 digest, e.g. an empty one, answers
   `400 InvalidDigest` before the content is read; one that doesn't match the content answers `400 BadDigest`, and a
   rejected part isn't stored.
