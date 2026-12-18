@@ -94,6 +94,7 @@ class CustomerEncryptionIntegrationTest {
 
     S3Exception withoutKey = assertThrows(S3Exception.class, () -> s3.uploadPart(b -> b.bucket(BUCKET).key("parts.bin")
         .uploadId(upload.uploadId()).partNumber(1), RequestBody.fromString("part")));
+    assertEquals(400, withoutKey.statusCode());
     assertEquals("InvalidRequest", withoutKey.awsErrorDetails().errorCode());
     UploadPartResponse part = s3.uploadPart(b -> b.bucket(BUCKET).key("parts.bin").uploadId(upload.uploadId())
         .partNumber(1).sseCustomerAlgorithm("AES256").sseCustomerKey(KEY).sseCustomerKeyMD5(KEY_MD5),
@@ -105,6 +106,39 @@ class CustomerEncryptionIntegrationTest {
         .multipartUpload(m -> m.parts(p -> p.partNumber(1).eTag(part.eTag()))));
     assertEquals("part", s3.getObjectAsBytes(b -> b.bucket(BUCKET).key("parts.bin").sseCustomerAlgorithm("AES256")
         .sseCustomerKey(KEY).sseCustomerKeyMD5(KEY_MD5)).asUtf8String());
+  }
+
+  @Test
+  @LocalS3(buckets = BUCKET)
+  void refusesAPartWithAnotherKeyThanTheUploads(S3Client s3) {
+    s3.putObject(b -> b.bucket(BUCKET).key("source.txt"), RequestBody.fromString("source"));
+    CreateMultipartUploadResponse upload = s3.createMultipartUpload(b -> b.bucket(BUCKET).key("parts.bin")
+        .sseCustomerAlgorithm("AES256").sseCustomerKey(KEY).sseCustomerKeyMD5(KEY_MD5));
+
+    // Unlike a read with another key, which is 403 AccessDenied.
+    S3Exception otherKey = assertThrows(S3Exception.class, () -> s3.uploadPart(b -> b.bucket(BUCKET).key("parts.bin")
+        .uploadId(upload.uploadId()).partNumber(1)
+        .sseCustomerAlgorithm("AES256").sseCustomerKey(OTHER_KEY).sseCustomerKeyMD5(md5(OTHER_KEY)),
+        RequestBody.fromString("part")));
+    assertEquals(400, otherKey.statusCode());
+    assertEquals("InvalidRequest", otherKey.awsErrorDetails().errorCode());
+    assertEquals("The provided encryption parameters did not match the ones used originally.",
+        otherKey.awsErrorDetails().errorMessage());
+
+    S3Exception copyWithOtherKey = assertThrows(S3Exception.class, () -> s3.uploadPartCopy(b -> b
+        .sourceBucket(BUCKET).sourceKey("source.txt").destinationBucket(BUCKET).destinationKey("parts.bin")
+        .uploadId(upload.uploadId()).partNumber(1)
+        .sseCustomerAlgorithm("AES256").sseCustomerKey(OTHER_KEY).sseCustomerKeyMD5(md5(OTHER_KEY))));
+    assertEquals(400, copyWithOtherKey.statusCode());
+    assertEquals("InvalidRequest", copyWithOtherKey.awsErrorDetails().errorCode());
+
+    CreateMultipartUploadResponse plain = s3.createMultipartUpload(b -> b.bucket(BUCKET).key("plain.bin"));
+    S3Exception keyForPlainUpload = assertThrows(S3Exception.class, () -> s3.uploadPart(b -> b.bucket(BUCKET)
+        .key("plain.bin").uploadId(plain.uploadId()).partNumber(1)
+        .sseCustomerAlgorithm("AES256").sseCustomerKey(KEY).sseCustomerKeyMD5(KEY_MD5),
+        RequestBody.fromString("part")));
+    assertEquals(400, keyForPlainUpload.statusCode());
+    assertEquals("InvalidRequest", keyForPlainUpload.awsErrorDetails().errorCode());
   }
 
   private static String key(byte fill) {

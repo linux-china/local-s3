@@ -964,9 +964,12 @@ object with is the key you wrote it with, not that the object was ever protected
 + The headers are validated like Amazon S3 validates them: all three, `AES256` (`400 InvalidEncryptionAlgorithmError`
   otherwise), a base64 256-bit key, and its MD5 (`400 InvalidArgument` otherwise).
 + The responses that store or serve such an object echo the algorithm and the MD5 of the key.
-+ Reading an object stored with a key, or uploading a part to an upload created with one, without the key answers
-  `400 InvalidRequest`, and with another key `403 AccessDenied`. Sending a key for an object stored without one answers
-  `400 InvalidRequest`.
++ Reading an object stored with a key without the key answers `400 InvalidRequest`, and with another key
+  `403 AccessDenied`. Sending a key for an object stored without one answers `400 InvalidRequest`.
++ `UploadPart` and `UploadPartCopy` to an upload created with a key answer `400 InvalidRequest` both without the key and
+  with another key, like Amazon S3, and so does sending a key to an upload created without one.
+  `CompleteMultipartUpload` needs no key, which Amazon S3 asks for only to complete an upload created with a checksum
+  algorithm.
 
 Unlike Amazon S3, LocalS3 doesn't require HTTPS for SSE-C requests.
 
