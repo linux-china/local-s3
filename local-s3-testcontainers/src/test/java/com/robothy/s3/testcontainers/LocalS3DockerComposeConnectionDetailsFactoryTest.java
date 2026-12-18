@@ -117,7 +117,13 @@ class LocalS3DockerComposeConnectionDetailsFactoryTest {
       return new ConnectionPorts() {
 
         @Override
+        @SuppressWarnings("removal")
         public int get(int containerPort) {
+          return get(containerPort, "tcp");
+        }
+
+        // No @Override: get(int, String) is abstract in newer Spring Boot and absent in older ones.
+        public int get(int containerPort, String protocol) {
           // Docker maps 29090 to 32773, and 9000 to 39000.
           return containerPort == LocalS3Container.S3_PORT ? 32773 : 30000 + containerPort;
         }
