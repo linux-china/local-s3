@@ -106,7 +106,8 @@ in [deployment.md](deployment.md#data-directory).
 A data path without `mode(PERSISTENCE)` is initial data: LocalS3 starts from the data of the path, and changes on such
 an instance only modify the data in memory, never the disk. Tests that start from the same path share its loaded
 metadata and the objects read from it, within a bounded cache; see `LOCAL_S3_INITIAL_DATA_CACHE_MAX_BYTES` in
-[deployment.md](deployment.md#configuration).
+[deployment.md](deployment.md#configuration). A test parses the metadata of an object the first time it uses it, so a
+path of many objects is quick to start from and to reset to.
 
 ```java
 LocalS3 localS3 = LocalS3.builder()

@@ -2,6 +2,7 @@ package com.robothy.s3.core.service.loader;
 
 import com.robothy.s3.core.model.internal.BucketMetadata;
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
+import com.robothy.s3.core.model.internal.MetadataSnapshot;
 import com.robothy.s3.core.model.internal.ObjectMetadata;
 import com.robothy.s3.core.model.internal.ObjectMetadataRef;
 import com.robothy.s3.core.model.internal.ObjectPartMetadata;
@@ -29,13 +30,17 @@ public class DefaultFileSystemS3MetadataLoader implements FileSystemS3MetadataLo
   private static final org.slf4j.Logger log =
       org.slf4j.LoggerFactory.getLogger(DefaultFileSystemS3MetadataLoader.class);
 
+  /**
+   * The references of the loaded buckets read the metadata of an object from the store, which is closed once they are
+   * loaded, so the JSON of every object is taken while it is open; see {@linkplain MetadataSnapshot}.
+   */
   @Override
-  public LocalS3Metadata load(Path s3DataPath) {
+  public MetadataSnapshot loadSnapshot(Path s3DataPath) {
     Objects.requireNonNull(s3DataPath);
     PathUtils.createDirectoryIfNotExist(s3DataPath);
     // Read-only, so that loading the initial data of a path doesn't lock it against the services that start from it.
     try (LocalS3Store store = LocalS3Store.readOnly(s3DataPath)) {
-      return load(MVStoreBucketMetadataStore.create(store));
+      return MetadataSnapshot.of(load(MVStoreBucketMetadataStore.create(store)));
     }
   }
 

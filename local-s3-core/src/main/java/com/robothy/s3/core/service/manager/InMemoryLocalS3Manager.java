@@ -2,6 +2,7 @@ package com.robothy.s3.core.service.manager;
 
 import com.robothy.s3.core.model.internal.BucketMetadata;
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
+import com.robothy.s3.core.model.internal.MetadataSnapshot;
 import com.robothy.s3.core.service.BucketGuard;
 import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.core.service.ChangeUndo;
@@ -144,12 +145,13 @@ final class InMemoryLocalS3Manager implements LocalS3Manager {
     Path storagePath = Paths.get(initialDataPath.toAbsolutePath().toString(), STORAGE_DIRECTORY);
     if (enableInitialDataCache) {
       InitialDataCache.CacheValue cacheValue = cache.computeIfAbsent(absPath, key -> {
-        LocalS3Metadata metadata = loadS3Metadata(initialDataPath);
+        MetadataSnapshot metadata = FileSystemS3MetadataLoader.create().loadSnapshot(initialDataPath);
         Storage persistent = Storage.createReadOnlyPersistent(storagePath);
         // Copies of the objects of the persistent storage reduce disk I/O, within the byte budget of the cache.
         return new InitialDataCache.CacheValue(metadata, Storage.createCopyOnAccess(persistent, cache));
       });
-      // Each call makes a copy of the metadata and a storage of its own over the cached one.
+      // Each call makes a copy of the metadata and a storage of its own over the cached one. The copy parses the
+      // metadata of an object the first time it is needed, so starting from a large data path costs its keys.
       return new Data(cacheValue.metadata(), cacheValue.storage(maxInMemoryBytes));
     }
     return new Data(loadS3Metadata(initialDataPath),

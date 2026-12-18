@@ -16,6 +16,10 @@ import java.util.function.Function;
  * its name and this reference until it is read. A bucket that keeps its objects in memory holds references that are
  * loaded already, see {@linkplain #of}, which cost nothing beyond the reference itself.
  *
+ * <p>A bucket copied from a {@linkplain MetadataSnapshot} holds references that read the metadata of a key from the
+ * snapshot, see {@linkplain #copyOf}, which other buckets share: each reads an instance of its own the first time it is
+ * needed.
+ *
  * <p>A loaded reference may be {@linkplain #evict() evicted} again by the {@linkplain ObjectMetadataCache} that bounds
  * how many of them are in heap at once, and reads its metadata again when it is next needed. A reference that a change
  * has taken hold of is {@linkplain #pin() pinned} until the change is written, so that the change, which is made on the
@@ -125,6 +129,23 @@ public final class ObjectMetadataRef {
   }
 
   /**
+   * A reference to the metadata of a key of a {@linkplain MetadataSnapshot}, read from the snapshot into an instance of
+   * this reference's own the first time it is needed, and never evicted: the bucket that holds it keeps its metadata
+   * in heap only, so what is changed on the instance has no other copy.
+   *
+   * @param key the object key.
+   * @param snapshot reads the metadata of a key of the snapshot, as JSON.
+   * @param latestDeleted whether the latest version is a delete marker.
+   * @return the reference.
+   */
+  static ObjectMetadataRef copyOf(String key, Function<String, String> snapshot, boolean latestDeleted) {
+    ObjectMetadataRef ref = new ObjectMetadataRef(Objects.requireNonNull(key, "key"), null,
+        Objects.requireNonNull(snapshot, "snapshot"), null);
+    ref.latestDeleted = latestDeleted;
+    return ref;
+  }
+
+  /**
    * The metadata, read from the store if it is not in heap, and kept there.
    *
    * @return the metadata; never {@code null}.
@@ -162,6 +183,17 @@ public final class ObjectMetadataRef {
   @JsonValue
   public ObjectMetadata persisted() {
     return read();
+  }
+
+  /**
+   * The metadata as JSON, e.g. to take a {@linkplain MetadataSnapshot}: as the store holds it if it isn't in heap, so
+   * that what is only copied is not parsed.
+   *
+   * @return the JSON of the metadata.
+   */
+  String json() {
+    ObjectMetadata inHeap = metadata;
+    return inHeap == null ? readJson() : JsonUtils.toJson(inHeap);
   }
 
   /**
@@ -257,12 +289,13 @@ public final class ObjectMetadataRef {
 
   /**
    * Drop the metadata from heap, so that it is read again when it is next needed. Does nothing to a reference that is
-   * pinned, or that has nothing to read it back from.
+   * pinned, that has nothing to read it back from, or that no cache tracks, e.g. a {@linkplain #copyOf copy} of a
+   * snapshot.
    *
    * @return {@code true} if the metadata was dropped.
    */
   public boolean evict() {
-    if (pinned || source == null) {
+    if (pinned || source == null || cache == null) {
       return false;
     }
     // The cache evicts from any thread, without the lock of the bucket that is changing the key, so the check of the

@@ -201,7 +201,10 @@ before anything is changed. That is checked rather than assumed: `RejectedChange
 rejections of the operations that change a bucket in several steps, e.g. `CompleteMultipartUpload`, `CopyObject`,
 `RenameObject`, `DeleteObjects` and Object Lock, through `RejectionCheckingBucketGuard`, a guard of its tests that
 compares a snapshot of the bucket before and after every rejected change. With initial data, the metadata is read once from the data directory's `buckets.mvstore`,
-opened read-only, and never written back. The Iceberg REST catalog and S3 Tables of an `IN_MEMORY` service still use an
+opened read-only, and never written back. The store is closed once it is read, so the metadata of every object is read
+as the JSON the store holds, and parsed by a service the first time it uses the object (`MetadataSnapshot`); with the
+initial data cache, the services that start from the same directory share that JSON, so starting one, or resetting it,
+costs a reference per object rather than a copy of all of the metadata. The Iceberg REST catalog and S3 Tables of an `IN_MEMORY` service still use an
 in-memory `LocalS3Store`, i.e. an MVStore that never writes a file.
 
 `MVStoreBucketMetadataStore` spreads an S3 bucket over several maps, so that a change writes only what it changed:

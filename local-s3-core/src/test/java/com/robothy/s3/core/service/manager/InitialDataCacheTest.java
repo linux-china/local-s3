@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
+import com.robothy.s3.core.model.internal.MetadataSnapshot;
 import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.service.ObjectService;
@@ -213,7 +214,7 @@ class InitialDataCacheTest {
   }
 
   private static InitialDataCache.CacheValue value(InitialDataCache cache, Storage base) {
-    return new InitialDataCache.CacheValue(new LocalS3Metadata(), Storage.createCopyOnAccess(base, cache));
+    return new InitialDataCache.CacheValue(MetadataSnapshot.of(new LocalS3Metadata()), Storage.createCopyOnAccess(base, cache));
   }
 
   private static byte[] read(InitialDataCache.CacheValue value, Long id) {

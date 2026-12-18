@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import com.robothy.s3.core.exception.BucketNotExistException;
+import com.robothy.s3.core.exception.ObjectNotExistException;
 import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.exception.TotalSizeExceedException;
 import com.robothy.s3.core.model.answers.DeleteObjectAns;
 import com.robothy.s3.core.model.answers.GetObjectAns;
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
+import com.robothy.s3.core.model.internal.MetadataSnapshot;
 import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.service.BucketService;
@@ -84,7 +86,7 @@ class InMemoryLocalS3ManagerTest {
   }
 
   private static InitialDataCache.CacheValue cacheValue() {
-    return new InitialDataCache.CacheValue(new LocalS3Metadata(),
+    return new InitialDataCache.CacheValue(MetadataSnapshot.of(new LocalS3Metadata()),
         Storage.createCopyOnAccess(Storage.createInMemory(), CopyBudget.UNLIMITED));
   }
 
@@ -178,6 +180,51 @@ class InMemoryLocalS3ManagerTest {
   }
 
   /**
+   * A service starts from a data path that no other service holds open, so the store is closed once the metadata is
+   * loaded: the metadata of each object is read before, whatever the number of objects, and parsed by each service the
+   * first time it is used. Each service, and each reset, gets objects of its own.
+   */
+  @Test
+  void startsFromTheMetadataOfADataPathThatIsClosed() throws IOException {
+    Path dataPath = Files.createTempDirectory("local-s3");
+    try {
+      LocalS3Manager persistent = LocalS3Manager.createFileSystemS3Manager(dataPath);
+      persistent.bucketService().createBucket("bucket");
+      for (int i = 0; i < 300; i++) {
+        putObject(persistent.objectService(), "bucket", "key-" + i, "value-" + i);
+      }
+      persistent.close();
+
+      for (boolean cached : new boolean[] {true, false}) {
+        InitialDataCache cache = new InitialDataCache(16);
+        InMemoryLocalS3Manager first = new InMemoryLocalS3Manager(dataPath, cached, cache);
+        InMemoryLocalS3Manager second = new InMemoryLocalS3Manager(dataPath, cached, cache);
+        assertEquals(new ObjectStatistics(1, 300, 300, 0, 2590, 0, 0, 0), first.statistics(), "cached: " + cached);
+
+        for (int i : new int[] {0, 150, 299}) {
+          assertEquals("value-" + i, content(first.objectService(), "key-" + i), "cached: " + cached);
+        }
+        assertEquals(3, first.statistics().loadedObjects(), "Only what is used is parsed.");
+
+        first.objectService().deleteObject("bucket", "key-0");
+        putObject(first.objectService(), "bucket", "key-1", "changed");
+        assertThrows(ObjectNotExistException.class, () -> content(first.objectService(), "key-0"));
+        assertEquals("changed", content(first.objectService(), "key-1"));
+        assertEquals("value-0", content(second.objectService(), "key-0"), "Each service has objects of its own.");
+        assertEquals("value-1", content(second.objectService(), "key-1"));
+        assertEquals(0, new InMemoryLocalS3Manager(dataPath, cached, cache).statistics().loadedObjects());
+
+        first.reset();
+        assertEquals("value-0", content(first.objectService(), "key-0"));
+        assertEquals("value-1", content(first.objectService(), "key-1"));
+        assertEquals(new ObjectStatistics(1, 300, 300, 0, 2590, 0, 0, 0), withoutHeapCounts(first.statistics()));
+      }
+    } finally {
+      TestFiles.deleteDirectory(dataPath);
+    }
+  }
+
+  /**
    * A reset restores the initial data of the data path, whether it is cached or not, dropping what the service changed.
    */
   @Test
@@ -262,6 +309,11 @@ class InMemoryLocalS3ManagerTest {
   private static ObjectStatistics withoutHeapCounts(ObjectStatistics statistics) {
     return new ObjectStatistics(statistics.buckets(), statistics.objects(), statistics.objectVersions(),
         statistics.deleteMarkers(), statistics.objectBytes(), statistics.multipartUploads(), 0, 0);
+  }
+
+  private static String content(ObjectService objectService, String key) throws IOException {
+    GetObjectAns object = objectService.getObject("bucket", key, GetObjectOptions.builder().build());
+    return new String(object.getContent().readAllBytes());
   }
 
   private static void putObject(ObjectService objectService, String bucket, String key, String content) {

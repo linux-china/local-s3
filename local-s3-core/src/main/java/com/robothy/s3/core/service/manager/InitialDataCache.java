@@ -1,10 +1,10 @@
 package com.robothy.s3.core.service.manager;
 
 import com.robothy.s3.core.model.internal.LocalS3Metadata;
+import com.robothy.s3.core.model.internal.MetadataSnapshot;
 import com.robothy.s3.core.storage.CopyBudget;
 import com.robothy.s3.core.storage.CopyOnAccessStorage;
 import com.robothy.s3.core.storage.Storage;
-import com.robothy.s3.core.util.JsonUtils;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -18,12 +18,11 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import tools.jackson.databind.util.TokenBuffer;
 
 /**
- * The initial data of the data paths that {@code IN_MEMORY} managers start from: the loaded metadata of a path, and a
- * {@linkplain CopyOnAccessStorage} that keeps copies of the objects read from it, so that the tests that start from the
- * same path neither load its metadata nor read its objects from the disk again.
+ * The initial data of the data paths that {@code IN_MEMORY} managers start from: a {@linkplain MetadataSnapshot} of the
+ * metadata of a path, and a {@linkplain CopyOnAccessStorage} that keeps copies of the objects read from it, so that the
+ * tests that start from the same path neither load its metadata nor read its objects from the disk again.
  *
  * <p>The cache is bounded twice. It keeps at most {@linkplain #getMaxEntries() a number of data paths}, dropping the
  * least recently used one beyond it. And the copies of the objects of all paths take at most
@@ -367,19 +366,17 @@ final class InitialDataCache implements CopyBudget {
   static final class CacheValue {
 
     /**
-     * The loaded metadata, as JSON tokens that every manager reads its own copy from.
+     * The loaded metadata, which every manager takes its own copy of.
      */
-    private final TokenBuffer metadata;
+    private final MetadataSnapshot metadata;
 
     /**
      * The copies of the objects of the data path, over the storage of the path.
      */
     private final CopyOnAccessStorage storage;
 
-    private final ReentrantLock metadataLock = new ReentrantLock();
-
-    CacheValue(LocalS3Metadata metadata, CopyOnAccessStorage storage) {
-      this.metadata = JsonUtils.toTokens(Objects.requireNonNull(metadata));
+    CacheValue(MetadataSnapshot metadata, CopyOnAccessStorage storage) {
+      this.metadata = Objects.requireNonNull(metadata);
       this.storage = Objects.requireNonNull(storage);
     }
 
@@ -405,17 +402,13 @@ final class InitialDataCache implements CopyBudget {
     }
 
     /**
-     * Create a copy of the cached metadata, which the manager that it is created for changes on its own.
+     * Create a copy of the cached metadata, which the manager that it is created for changes on its own. The metadata
+     * of an object is parsed the first time the manager needs it.
      *
      * @return a copy of the metadata.
      */
     LocalS3Metadata metadata() {
-      metadataLock.lock();
-      try {
-        return JsonUtils.fromTokens(metadata, LocalS3Metadata.class);
-      } finally {
-        metadataLock.unlock();
-      }
+      return metadata.copy();
     }
 
     /**
