@@ -173,6 +173,20 @@ public class PathUtils {
   }
 
   /**
+   * Delete {@code path} if it exists, {@linkplain #retryingWhileInUse(FileOperation) repeating} the deletion while the
+   * file is open, which only Windows refuses to delete.
+   *
+   * @param path the file to delete.
+   * @return {@code true} if the file was deleted; {@code false} if it didn't exist.
+   * @throws IOException if the file cannot be deleted.
+   */
+  public static boolean deleteIfExists(Path path) throws IOException {
+    boolean[] deleted = new boolean[1];
+    retryingWhileInUse(() -> deleted[0] = Files.deleteIfExists(path));
+    return deleted[0];
+  }
+
+  /**
    * Resolve the file named {@code fileName} in {@code directory}, ensuring that it is a direct child of
    * {@code directory}. Stores that build file names from client supplied names, e.g. bucket names, resolve
    * them with this method, so that a name holding a path separator or a traversal segment cannot reach a

@@ -26,9 +26,11 @@ import org.slf4j.LoggerFactory;
  * <p>The object files are spread over two levels of subdirectories, {@code ab/cd/<id>}, as
  * {@linkplain ShardedFileLayout} describes, so that no directory holds more than a small share of the objects.
  *
- * <p>A storage of a LocalS3 before 2.5 kept every object file directly in the directory. Such files are still found,
- * and a writable storage moves them into their subdirectories when it is created, renaming one at a time, so that a
- * process that dies meanwhile leaves every object readable in one place or the other.
+ * <p>A storage of a LocalS3 before 2.5 kept every object file directly in the directory. A writable storage moves such
+ * files into their subdirectories when it is created, renaming one at a time, so that a process that dies meanwhile
+ * leaves every object readable in one place or the other, and the next storage finishes the move. It looks for an
+ * object only in its subdirectory afterwards: a lookup in the flat layout costs a {@code stat} per write, deletion and
+ * missing object, for files that can't be there.
  *
  * <p>A read-only storage, e.g. over the initial data of an {@code IN_MEMORY} service, neither creates nor changes
  * anything in its directory: it reads objects in either layout, and rejects writes.
@@ -105,7 +107,6 @@ class LocalFileSystemStorage implements Storage {
       deleteQuietly(temp, e);
       throw e;
     }
-    deleteStaleFlatObjectFile(id);
     return id;
   }
 
@@ -121,18 +122,12 @@ class LocalFileSystemStorage implements Storage {
   @Override
   public Long put(Long id, Path file) {
     ensureWritable();
-    boolean renamed;
     try {
       Files.setLastModifiedTime(file, FileTime.from(Instant.now()));
       Files.move(file, createObjectDirectory(id), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      renamed = true;
+      return id;
     } catch (IOException | UnsupportedOperationException _) {
       // The file is left where it was; copy it.
-      renamed = false;
-    }
-    if (renamed) {
-      deleteStaleFlatObjectFile(id);
-      return id;
     }
     try (InputStream in = Files.newInputStream(file)) {
       return put(id, in);
@@ -196,33 +191,37 @@ class LocalFileSystemStorage implements Storage {
     return Optional.of(readOnly ? ContentRetention.NONE : deletions.retain(ids));
   }
 
+  /**
+   * Delete the file of an object, without asking first whether it exists: a batch of deletions, e.g. of the parts of
+   * an aborted upload, would ask the file system once more per file.
+   */
   @Override
   public Long delete(Long id) {
     ensureWritable();
-    if (!isExist(id)) {
-      log.warn("Object id='{}' to delete doesn't exist in {}; it is treated as deleted.", id, directory);
-      return id;
-    }
     // The file of content that a reader still has to open is deleted once it released it.
-    return deletions.defer(id) ? id : deleteNow(id);
-  }
-
-  private Long deleteNow(Long id) {
-    try {
-      // An emptied subdirectory is kept: another object may be stored in it at the same time.
-      if (Files.exists(objectPath(id))) {
-        PathUtils.delete(objectPath(id));
-      }
-      deleteFlatObjectFile(id);
-    } catch (IOException e) {
-      throw new UncheckedIOException("Failed to delete object " + id + ".", e);
+    if (!deletions.defer(id) && !deleteNow(id)) {
+      log.warn("Object id='{}' to delete doesn't exist in {}; it is treated as deleted.", id, directory);
     }
     return id;
   }
 
+  /**
+   * Delete the file of an object.
+   *
+   * @return {@code true} if the object had a file.
+   */
+  private boolean deleteNow(Long id) {
+    try {
+      // An emptied subdirectory is kept: another object may be stored in it at the same time.
+      return PathUtils.deleteIfExists(objectPath(id));
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to delete object " + id + ".", e);
+    }
+  }
+
   @Override
   public boolean isExist(Long id) {
-    return Files.exists(objectPath(id)) || Files.exists(flatObjectPath(id));
+    return Files.exists(objectPath(id)) || readOnly && Files.isRegularFile(flatObjectPath(id));
   }
 
   /**
@@ -233,14 +232,16 @@ class LocalFileSystemStorage implements Storage {
   }
 
   /**
-   * The file of an object in the flat layout of a LocalS3 before 2.5.
+   * The file of an object in the flat layout of a LocalS3 before 2.5, which only a read-only storage looks for. A
+   * regular file only: the subdirectories of the layout are named by two hex digits, e.g. {@code 12}, like the file of
+   * a small ID.
    */
   private Path flatObjectPath(Long id) {
     return ShardedFileLayout.flatPath(directory, id);
   }
 
   /**
-   * The file that holds an object, in either layout.
+   * The file that holds an object: in its subdirectory, or, for a read-only storage, in the flat layout.
    *
    * @throws IllegalArgumentException if the object doesn't exist.
    */
@@ -250,7 +251,7 @@ class LocalFileSystemStorage implements Storage {
       return path;
     }
     Path flat = flatObjectPath(id);
-    if (Files.exists(flat)) {
+    if (readOnly && Files.isRegularFile(flat)) {
       return flat;
     }
     throw new IllegalArgumentException("Object id='" + id + "' not exist.");
@@ -267,29 +268,6 @@ class LocalFileSystemStorage implements Storage {
     return path;
   }
 
-  /**
-   * Delete the file an object may have in the flat layout, once its content is stored in its subdirectory. The
-   * content is stored by then, so a failure, e.g. Windows refusing to delete a file that is open, mustn't fail the
-   * write: its caller would discard content that is in place.
-   */
-  private void deleteStaleFlatObjectFile(Long id) {
-    try {
-      deleteFlatObjectFile(id);
-    } catch (IOException e) {
-      log.warn("Stored object {}, but failed to delete its file in the flat layout {}.", id, flatObjectPath(id), e);
-    }
-  }
-
-  /**
-   * Delete the file of an object in the flat layout, which an object stored again replaces.
-   */
-  private void deleteFlatObjectFile(Long id) throws IOException {
-    Path flat = flatObjectPath(id);
-    if (Files.isRegularFile(flat)) {
-      PathUtils.delete(flat);
-    }
-  }
-
   private void ensureWritable() {
     if (readOnly) {
       throw new UnsupportedOperationException("The storage of " + directory + " is read-only.");
@@ -298,7 +276,8 @@ class LocalFileSystemStorage implements Storage {
 
   /**
    * Move the object files of the flat layout of a LocalS3 before 2.5 into their subdirectories. Each file is renamed
-   * atomically, so an object is always in one of the layouts, which both are read.
+   * atomically, so an object is always in one of the layouts; a file that can't be moved fails the creation of the
+   * storage, which looks in the subdirectories only.
    */
   private void moveFlatObjectFilesIntoSubdirectories() {
     long start = System.nanoTime();

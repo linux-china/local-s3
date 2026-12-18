@@ -59,7 +59,10 @@ public final class TransactionalStorage implements Storage, StorageTransactions 
   }
 
   /**
-   * End the transaction of the current thread, and hand over the deletion of the objects deleted within it.
+   * End the transaction of the current thread, and hand over the deletion of the objects deleted within it. The
+   * underlying storage tells content that is gone, e.g. removed by hand, from content it deletes, so nothing asks it
+   * first whether the content exists: a commit of many deletions, e.g. of the parts of an aborted upload, would ask once
+   * more per object.
    */
   @Override
   public Runnable commitLater() {
@@ -69,11 +72,12 @@ public final class TransactionalStorage implements Storage, StorageTransactions 
 
   /**
    * End the transaction of the current thread, keep the objects deleted within it, and delete the
-   * objects written within it.
+   * objects written within it. A write is recorded before it is made, so the objects of the writes that failed don't
+   * exist.
    */
   @Override
   public void rollback() {
-    end().written.forEach(this::deleteQuietly);
+    end().written.stream().filter(delegate::isExist).forEach(this::deleteQuietly);
   }
 
   @Override
@@ -139,16 +143,15 @@ public final class TransactionalStorage implements Storage, StorageTransactions 
     return delegate.retain(ids);
   }
 
+  /**
+   * Delete an object, or, within a transaction, record its deletion. Content that is already gone, e.g. removed by
+   * hand, is recorded too, and reported by the underlying storage when the deletion is performed.
+   */
   @Override
   public Long delete(Long id) {
     Transaction current = transaction.get();
     if (current == null) {
       return delegate.delete(id);
-    }
-    if (!delegate.isExist(id)) {
-      // Content that is already gone, e.g. removed by hand, mustn't keep its key from being deleted or overwritten.
-      log.warn("Object id='{}' to delete doesn't exist; it is treated as deleted.", id);
-      return id;
     }
     current.deleted.add(id);
     return id;
@@ -178,9 +181,7 @@ public final class TransactionalStorage implements Storage, StorageTransactions 
 
   private void deleteQuietly(Long id) {
     try {
-      if (delegate.isExist(id)) {
-        delegate.delete(id);
-      }
+      delegate.delete(id);
     } catch (RuntimeException e) {
       log.warn("Failed to delete object {}; it is left as an unreferenced object.", id, e);
     }

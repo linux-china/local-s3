@@ -10,6 +10,7 @@ import com.robothy.s3.core.model.internal.LocalS3Metadata;
 import com.robothy.s3.core.model.internal.ObjectMetadata;
 import com.robothy.s3.core.model.internal.UploadMetadata;
 import com.robothy.s3.core.model.internal.UploadPartMetadata;
+import com.robothy.s3.core.model.internal.VersionedObjectMetadata;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
 import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
@@ -21,6 +22,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -49,17 +52,30 @@ class InMemoryChangeUndoTest {
   }
 
   /**
-   * Replacing the null version deletes its content after the new version is attached; a failure there leaves the
-   * object as it was, with its content.
+   * Replacing the null version deletes its content once the change succeeds; a failure after the new version is
+   * attached leaves the object as it was, with its content.
    */
   @Test
   void aPutThatFailsAfterAttachingTheNewVersionKeepsTheOldOne() {
     put("one");
     long oldFileId = latest().getLatest().getFileId();
+    AtomicBoolean failing = new AtomicBoolean();
+    ConcurrentSkipListMap<String, VersionedObjectMetadata> versions =
+        new ConcurrentSkipListMap<>(ObjectMetadata.VERSION_ID_COMPARATOR) {
+          @Override
+          public VersionedObjectMetadata remove(Object versionId) {
+            // The replaced version is removed after the new one is attached.
+            if (failing.getAndSet(false)) {
+              throw new IllegalStateException("Failed to remove version " + versionId + ".");
+            }
+            return super.remove(versionId);
+          }
+        };
+    versions.putAll(latest().getVersionedObjectMap());
+    latest().setVersionedObjectMap(versions);
 
-    storage.failOn = oldFileId;
+    failing.set(true);
     assertThrows(IllegalStateException.class, () -> put("two"));
-    storage.failOn = null;
 
     ObjectMetadata object = latest();
     assertEquals(1, object.getVersionedObjectMap().size());
@@ -72,19 +88,50 @@ class InMemoryChangeUndoTest {
     assertFalse(storage.isExist(oldFileId), "The replaced content is deleted once a put succeeds.");
   }
 
+  /**
+   * The replaced content is deleted once the change succeeded, so a failure to delete it doesn't fail the change: the
+   * content is left unreferenced.
+   */
+  @Test
+  void aPutWhoseReplacedContentCanNotBeDeletedSucceeds() {
+    put("one");
+    long oldFileId = latest().getLatest().getFileId();
+
+    storage.failOn = oldFileId;
+    put("two");
+    storage.failOn = null;
+
+    assertEquals(1, latest().getVersionedObjectMap().size());
+    assertEquals("two", read());
+    assertTrue(storage.isExist(oldFileId));
+  }
+
   @Test
   void anUploadPartThatFailsAfterReplacingThePartKeepsTheOldPart() {
     String uploadId = objectService.createMultipartUpload(BUCKET, KEY, CreateMultipartUploadOptions.builder().build());
     objectService.uploadPart(BUCKET, KEY, uploadId, 1, part("first"));
     UploadPartMetadata first = upload(uploadId).getParts().get(1);
+    AtomicBoolean failing = new AtomicBoolean();
+    ConcurrentSkipListMap<Integer, UploadPartMetadata> parts = new ConcurrentSkipListMap<>() {
+      @Override
+      public UploadPartMetadata put(Integer partNumber, UploadPartMetadata part) {
+        UploadPartMetadata replaced = super.put(partNumber, part);
+        if (failing.getAndSet(false)) {
+          throw new IllegalStateException("Failed after replacing part " + partNumber + ".");
+        }
+        return replaced;
+      }
+    };
+    parts.putAll(upload(uploadId).getParts());
+    upload(uploadId).setParts(parts);
 
-    storage.failOn = first.getFileId();
+    failing.set(true);
     assertThrows(IllegalStateException.class, () -> objectService.uploadPart(BUCKET, KEY, uploadId, 1, part("second")));
-    storage.failOn = null;
 
     assertEquals(first.getFileId(), upload(uploadId).getParts().get(1).getFileId());
     assertEquals(1, upload(uploadId).getParts().size());
     assertTrue(storage.isExist(first.getFileId()));
+    assertEquals(1, storage.count, "The content of the failed part is discarded.");
   }
 
   private void put(String text) {
@@ -119,7 +166,7 @@ class InMemoryChangeUndoTest {
   }
 
   /**
-   * Fails to delete, or to tell whether it holds, one piece of content.
+   * Counts the content it holds, and fails to delete one piece of it.
    */
   private static final class FailingStorage implements Storage {
 
@@ -164,7 +211,6 @@ class InMemoryChangeUndoTest {
 
     @Override
     public boolean isExist(Long id) {
-      fail(id);
       return delegate.isExist(id);
     }
 

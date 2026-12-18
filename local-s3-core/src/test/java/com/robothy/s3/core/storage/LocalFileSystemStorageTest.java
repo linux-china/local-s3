@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,8 +13,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
@@ -278,49 +275,45 @@ class LocalFileSystemStorageTest {
   }
 
   /**
-   * An object file of the flat layout that appears after the storage was created, e.g. one that a process which died
-   * during the move left, is still found, and replaced or deleted with the object.
+   * A writable storage moves the files of the flat layout when it is created, and looks for an object only in its
+   * subdirectory afterwards, so that a write, a deletion or a lookup of a missing object doesn't ask the file system
+   * about a file that can't be there. A file of the flat layout that appears later, e.g. copied in by hand, is moved by
+   * the next storage over the directory.
    */
   @Test
-  void findsReplacesAndDeletesAnObjectFileOfTheFlatLayout() throws IOException {
+  void aWritableStorageLooksForAnObjectInItsSubdirectoryOnly() throws IOException {
     LocalFileSystemStorage storage = new LocalFileSystemStorage(directory);
     Path flat = Files.writeString(directory.resolve("42"), "flat");
-    assertTrue(storage.isExist(42L));
-    assertEquals(4, storage.size(42L));
+    assertFalse(storage.isExist(42L));
+    assertThrows(IllegalArgumentException.class, () -> storage.size(42L));
 
-    storage.put(42L, "replaced".getBytes());
-    assertFalse(Files.exists(flat), "The object is kept once.");
-    assertArrayEquals("replaced".getBytes(), storage.getBytes(42L));
-
-    Files.writeString(directory.resolve("43"), "flat");
+    storage.put(43L, "stored".getBytes());
     storage.delete(43L);
-    assertFalse(storage.isExist(43L));
+    storage.delete(42L);
+    assertFalse(Files.exists(storage.objectPath(43L)));
+    assertTrue(Files.exists(flat), "Only the subdirectory is looked at.");
+
+    LocalFileSystemStorage next = new LocalFileSystemStorage(directory);
+    assertArrayEquals("flat".getBytes(), next.getBytes(42L));
+    assertFalse(Files.exists(flat));
   }
 
   /**
-   * Once a file is renamed into place the object is stored: failing to delete the file of the flat layout it replaces
-   * mustn't fail the write, or its caller would discard the content that is in place.
+   * Deleting an object deletes its file, and deleting one that has none does nothing, whether or not a reader retains
+   * it.
    */
   @Test
-  @EnabledOnOs({OS.MAC, OS.LINUX})
-  void aRenamedFileStaysStoredWhenTheFileOfTheFlatLayoutCannotBeDeleted() throws IOException {
+  void deletesTheFileOfAnObjectAndNothingForAMissingOne() throws IOException {
     LocalFileSystemStorage storage = new LocalFileSystemStorage(directory);
-    Path flat = Files.writeString(directory.resolve("42"), "flat");
-    Path subdirectory = Files.createDirectories(storage.objectPath(42L).getParent());
-    // Renamed within the subdirectory, which stays writable, while the flat file can't be removed from its directory.
-    Path file = Files.writeString(subdirectory.resolve(".body.tmp"), "renamed");
-    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(directory);
-    Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xr-x"));
-    try {
-      // Root, or a process with CAP_DAC_OVERRIDE, can still delete the flat file, so there is nothing to test.
-      assumeFalse(Files.isWritable(directory), "Directory permissions aren't enforced for this user.");
-      assertEquals(42L, storage.put(42L, file));
-    } finally {
-      Files.setPosixFilePermissions(directory, permissions);
+    storage.put(1L, "one".getBytes());
+    assertEquals(1L, storage.delete(1L));
+    assertFalse(Files.exists(storage.objectPath(1L)));
+    assertEquals(1L, storage.delete(1L), "Deleting missing content does nothing.");
+
+    try (ContentRetention ignored = storage.retain(List.of(2L)).orElseThrow()) {
+      assertEquals(2L, storage.delete(2L));
     }
-    assertFalse(Files.exists(file));
-    assertTrue(Files.exists(flat), "The flat file couldn't be deleted.");
-    assertArrayEquals("renamed".getBytes(), storage.getBytes(42L));
+    assertTrue(listFiles().isEmpty(), listFiles().toString());
   }
 
   /**
@@ -345,6 +338,11 @@ class LocalFileSystemStorageTest {
     assertThrows(UnsupportedOperationException.class, () -> readOnly.put("new".getBytes()));
     assertThrows(UnsupportedOperationException.class, () -> readOnly.delete(42L));
     assertThrows(UnsupportedOperationException.class, () -> readOnly.delete(404L));
+
+    // A subdirectory of the layout is named like the file of a small ID in the flat layout.
+    Files.createDirectories(directory.resolve("12"));
+    assertFalse(readOnly.isExist(12L));
+    assertThrows(IllegalArgumentException.class, () -> readOnly.getBytes(12L));
 
     Path missing = directory.resolve("missing");
     Storage overMissing = Storage.createReadOnlyPersistent(missing);

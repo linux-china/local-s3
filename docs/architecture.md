@@ -301,7 +301,7 @@ records, and in memory in contiguous `float` arrays, so a query reads no file.
 
 | Before 2.5 | 2.5 |
 |---|---|
-| `.storage/<id>`, flat | `.storage/ab/cd/<id>` — moved on start, one rename at a time |
+| `.storage/<id>`, flat | `.storage/ab/cd/<id>` — moved on start, one rename at a time, and only looked for in the subdirectories afterwards |
 | one file per vector | `vectors/.storage/vectors-<d>.vec` — the files of `vectors/.storage/` are imported on start and deleted; 2.4 wrote them to `.storage/` of the working directory instead, where they aren't looked for |
 
 A read-only storage, e.g. over the initial data of an `IN_MEMORY` service, reads both layouts of the content and changes
