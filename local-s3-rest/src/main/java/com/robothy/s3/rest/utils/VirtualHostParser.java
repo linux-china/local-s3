@@ -16,8 +16,9 @@ import java.util.regex.Pattern;
 /**
  * Parses the bucket of virtual-hosted-style requests from the {@code Host} header, e.g. {@code bucket.localhost},
  * {@code bucket.127-0-0-1.nip.io},
- * {@code bucket.s3.local} with the base domain {@code s3.local}, {@code bucket.s3.{region}.amazonaws.com} of
- * Amazon S3, {@code bucket.oss-{region}.aliyuncs.com} of Alibaba Cloud OSS,
+ * {@code bucket.s3.local} with the base domain {@code s3.local}, {@code bucket.s3.{region}.amazonaws.com} or the
+ * website endpoint {@code bucket.s3-website-{region}.amazonaws.com} of Amazon S3,
+ * {@code bucket.oss-{region}.aliyuncs.com} of Alibaba Cloud OSS,
  * {@code bucket.{account-id}.r2.cloudflarestorage.com} of Cloudflare R2, or {@code bucket.t3.storage.dev} of Tigris.
  */
 public class VirtualHostParser {
@@ -221,9 +222,15 @@ public class VirtualHostParser {
       case "s3-external-1" -> {
         return rest.isEmpty() ? LOCAL_REGION : null;
       }
+      case "s3-website" -> {
+        // The website endpoint s3-website.{region} of the newer regions.
+        return rest.size() == 1 && !rest.get(0).isEmpty() ? rest.get(0) : null;
+      }
       default -> {
-        // The legacy dash-region endpoint s3-{region}.
-        return rest.isEmpty() && endpoint.length() > "s3-".length() ? endpoint.substring("s3-".length()) : null;
+        // The website endpoint s3-website-{region}, before the legacy dash-region endpoint s3-{region} would take
+        // "website-{region}" for its region.
+        String prefix = endpoint.startsWith("s3-website-") ? "s3-website-" : "s3-";
+        return rest.isEmpty() && endpoint.length() > prefix.length() ? endpoint.substring(prefix.length()) : null;
       }
     }
   }

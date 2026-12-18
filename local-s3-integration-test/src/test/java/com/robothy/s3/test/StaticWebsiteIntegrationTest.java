@@ -286,6 +286,21 @@ class StaticWebsiteIntegrationTest {
       assertTrue(response.endsWith(INDEX), response);
     }
 
+    /**
+     * The website endpoints of Amazon S3, for a browser whose hosts file points them to LocalS3, name the bucket like
+     * the endpoints of the S3 API, with a dash or a dot before the region.
+     */
+    @Test
+    void aRequestToAWebsiteEndpointOfAmazonS3ReadsTheBucketOfItsHost() throws Exception {
+      start(authenticated().build());
+
+      for (String endpoint : new String[] {".s3-website-us-east-1.amazonaws.com", ".s3-website.eu-west-1.amazonaws.com"}) {
+        String response = sendRaw("GET / HTTP/1.1", PUBLIC_BUCKET + endpoint + ":" + localS3.getPort());
+        assertTrue(response.startsWith("HTTP/1.1 200"), endpoint + ": " + response);
+        assertTrue(response.endsWith(INDEX), endpoint + ": " + response);
+      }
+    }
+
     @Test
     void aConfigurationThatRedirectsEverythingSendsEveryRequestToItsHost() throws Exception {
       start(authenticated().build());

@@ -72,6 +72,21 @@ class VirtualHostParserTest {
     assertEquals(new BucketRegion("us-east-1", "bucket1"),
         VirtualHostParser.getBucketRegionFromHost("bucket1.s3-fips.us-east-1.amazonaws.com").get());
 
+    // The website endpoints, with a dash or a dot before the region.
+    assertEquals(new BucketRegion("us-east-1", "bucket1"),
+        VirtualHostParser.getBucketRegionFromHost("bucket1.s3-website-us-east-1.amazonaws.com").get());
+    assertEquals(new BucketRegion("eu-west-1", "www.example.com"),
+        VirtualHostParser.getBucketRegionFromHost("www.example.com.s3-website.eu-west-1.amazonaws.com").get());
+    assertEquals(new BucketRegion("us-east-1", "My-Site"),
+        VirtualHostParser.getBucketRegionFromHost("My-Site.S3-Website-US-East-1.amazonaws.com:8080").get());
+    assertEquals(new BucketRegion("us-east-1", null),
+        VirtualHostParser.getBucketRegionFromHost("s3-website-us-east-1.amazonaws.com").get());
+    assertEquals(new BucketRegion("eu-west-1", null),
+        VirtualHostParser.getBucketRegionFromHost("s3-website.eu-west-1.amazonaws.com").get());
+    assertFalse(VirtualHostParser.getBucketRegionFromHost("bucket1.s3-website.amazonaws.com").isPresent());
+    assertFalse(VirtualHostParser.getBucketRegionFromHost("bucket1.s3-website-.amazonaws.com").isPresent());
+    assertFalse(VirtualHostParser.getBucketRegionFromHost("bucket1.s3-website.a.b.amazonaws.com").isPresent());
+
     // A bucket name may contain an endpoint label.
     assertEquals(new BucketRegion("us-east-1", "logs.s3.backup"),
         VirtualHostParser.getBucketRegionFromHost("logs.s3.backup.s3.us-east-1.amazonaws.com").get());

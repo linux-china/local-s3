@@ -251,9 +251,12 @@ case-insensitively and the bucket keeps its case:
 | `my-bucket.s3-us-west-2.amazonaws.com` (legacy dash-region) | `us-west-2` |
 | `my-bucket.s3.amazonaws.com`, `my-bucket.s3-external-1.amazonaws.com` | `local` |
 | `my-bucket.s3-accelerate.amazonaws.com`, `my-bucket.s3-accelerate.dualstack.amazonaws.com` | `local` |
+| `my-bucket.s3-website-us-west-2.amazonaws.com`, `my-bucket.s3-website.us-west-2.amazonaws.com` (website endpoints) | `us-west-2` |
 
 The regional endpoints themselves, e.g. `s3.us-west-2.amazonaws.com` or `s3-us-west-2.amazonaws.com`, are path-style
-with that region; other AWS hosts, e.g. `s3tables.us-east-1.amazonaws.com`, are path-style.
+with that region; other AWS hosts, e.g. `s3tables.us-east-1.amazonaws.com`, are path-style. A website endpoint names
+its bucket like the other hosts do, and its requests are told apart like those of every host: an unsigned one is a
+[website request](semantics.md#which-requests-are-served-as-a-website), a signed one keeps its S3 semantics.
 
 The client still has to resolve the host to LocalS3. `*.localhost` resolves to the loopback address in browsers and
 in curl, but not in every client, e.g. not in the resolver of the JVM; a configured domain needs an `/etc/hosts`

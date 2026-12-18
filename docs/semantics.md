@@ -623,7 +623,9 @@ http://localhost:29090/my-site/gone.html -> 404, the error document of the bucke
 ```
 
 Virtual-hosted-style requests work too, e.g. `http://my-site.localhost:29090/` or
-`http://my-site.127-0-0-1.nip.io:29090/`.
+`http://my-site.127-0-0-1.nip.io:29090/`, and so do the website endpoints of Amazon S3, e.g.
+`http://my-site.s3-website-us-east-1.amazonaws.com:29090/` or `http://my-site.s3-website.eu-west-1.amazonaws.com:29090/`,
+for a browser whose hosts file points them to LocalS3.
 
 The redirect of a directory keeps the query of the request, e.g. `/my-site/docs?v=3` to `/my-site/docs/?v=3`, and its
 `Location` is percent-encoded, so a directory whose name has a space, a `%`, a `?`, a `#` or non-ASCII characters is
