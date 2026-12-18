@@ -828,6 +828,11 @@ being deleted, for testing compliance code, e.g. that a retention is set on what
   `404 ObjectLockConfigurationNotFoundError`.
 + The configuration may have a default retention, a `Mode` with either `Days` (at most 36500) or `Years` (at most
   100), which every new version stored without a retention of its own gets.
++ The bodies of `PutObjectLockConfiguration`, `PutObjectRetention` and `PutObjectLegalHold` are read like Amazon S3
+  reads them: a `Mode` other than `GOVERNANCE` or `COMPLIANCE`, e.g. in lower case, and a legal hold `Status` other
+  than `ON` or `OFF` answer `400 MalformedXML`, like a default retention without a `Mode`, or with both or neither of
+  `Days` and `Years`. The same values in `x-amz-object-lock-mode` and `x-amz-object-lock-legal-hold` answer
+  `400 InvalidArgument`.
 + `PutObject`, `CopyObject` and `CreateMultipartUpload` store a version with `x-amz-object-lock-mode`,
   `x-amz-object-lock-retain-until-date` (both or neither, in the future) and `x-amz-object-lock-legal-hold`. They answer
   `400 InvalidRequest` for a bucket without Object Lock. A copy doesn't copy the settings of its source.

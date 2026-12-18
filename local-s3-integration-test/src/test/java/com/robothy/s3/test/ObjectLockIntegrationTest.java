@@ -158,6 +158,39 @@ class ObjectLockIntegrationTest {
     assertEquals("InvalidArgument", past.awsErrorDetails().errorCode());
   }
 
+  @Test
+  @LocalS3
+  void refusesAModeOrStatusOfABodyThatIsNoneOfItsValuesAsMalformedXml(S3Client s3) {
+    s3.createBucket(b -> b.bucket(LOCKED).objectLockEnabledForBucket(true));
+    s3.putObject(b -> b.bucket(LOCKED).key("a.txt"), RequestBody.fromString("a"));
+    Instant tomorrow = Instant.now().plus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
+
+    for (String mode : List.of("governance", "abc")) {
+      S3Exception defaultRetention = assertThrows(S3Exception.class, () -> s3.putObjectLockConfiguration(b -> b
+          .bucket(LOCKED).objectLockConfiguration(c -> c.objectLockEnabled(ObjectLockEnabled.ENABLED)
+              .rule(r -> r.defaultRetention(d -> d.mode(mode).years(1))))));
+      assertEquals(400, defaultRetention.statusCode(), mode);
+      assertEquals("MalformedXML", defaultRetention.awsErrorDetails().errorCode(), mode);
+      S3Exception retention = assertThrows(S3Exception.class, () -> s3.putObjectRetention(b -> b.bucket(LOCKED)
+          .key("a.txt").retention(r -> r.mode(mode).retainUntilDate(tomorrow))));
+      assertEquals(400, retention.statusCode(), mode);
+      assertEquals("MalformedXML", retention.awsErrorDetails().errorCode(), mode);
+    }
+    S3Exception legalHold = assertThrows(S3Exception.class, () -> s3.putObjectLegalHold(b -> b.bucket(LOCKED)
+        .key("a.txt").legalHold(l -> l.status("abc"))));
+    assertEquals(400, legalHold.statusCode());
+    assertEquals("MalformedXML", legalHold.awsErrorDetails().errorCode());
+    assertNull(s3.getObjectLockConfiguration(b -> b.bucket(LOCKED)).objectLockConfiguration().rule());
+
+    // The same values in a header.
+    S3Exception modeHeader = assertThrows(S3Exception.class, () -> s3.putObject(b -> b.bucket(LOCKED).key("b.txt")
+        .objectLockMode("governance").objectLockRetainUntilDate(tomorrow), RequestBody.fromString("b")));
+    assertEquals("InvalidArgument", modeHeader.awsErrorDetails().errorCode());
+    S3Exception legalHoldHeader = assertThrows(S3Exception.class, () -> s3.putObject(b -> b.bucket(LOCKED)
+        .key("b.txt").objectLockLegalHoldStatus("abc"), RequestBody.fromString("b")));
+    assertEquals("InvalidArgument", legalHoldHeader.awsErrorDetails().errorCode());
+  }
+
   /**
    * The configuration of a bucket, and the retention, legal hold and customer key of a version, are persisted.
    */

@@ -21,11 +21,8 @@ test_s3.py::test_multipart_single_get_part  # consistent with AWS: a partNumber 
 test_s3.py::test_multipart_sse_c_get_part  # consistent with AWS: the out-of-range partNumber is asked for without the SSE-C key, which is 400 InvalidRequest first, and 416 InvalidPartNumber with it on Amazon S3; the test expects the 400 InvalidPart of RGW
 test_s3.py::test_non_multipart_get_part  # consistent with AWS: a partNumber out of range is 416 InvalidPartNumber on Amazon S3; the test expects the 400 InvalidPart of RGW
 test_s3.py::test_non_multipart_sse_c_get_part  # consistent with AWS: a partNumber out of range is 416 InvalidPartNumber on Amazon S3; the test expects the 400 InvalidPart of RGW
-test_s3.py::test_object_lock_put_legal_hold_invalid_status  # unverified: a legal hold Status other than ON/OFF is 400 InvalidArgument; the test expects 400 MalformedXML
 test_s3.py::test_object_lock_put_obj_lock_invalid_days  # unverified: a default retention of 0 Days is 400 InvalidArgument; the test expects 400 InvalidRetentionPeriod
-test_s3.py::test_object_lock_put_obj_lock_invalid_mode  # unverified: a default retention Mode other than GOVERNANCE/COMPLIANCE, e.g. lower case, is 400 InvalidArgument; the test expects 400 MalformedXML
 test_s3.py::test_object_lock_put_obj_lock_invalid_years  # unverified: a default retention of negative Years is 400 InvalidArgument; the test expects 400 InvalidRetentionPeriod
-test_s3.py::test_object_lock_put_obj_retention_invalid_mode  # unverified: a retention Mode other than GOVERNANCE/COMPLIANCE, e.g. lower case, is 400 InvalidArgument; the test expects 400 MalformedXML
 test_s3.py::test_post_object_success_redirect_action  # consistent with AWS: LocalS3 answers the 303 to success_action_redirect with bucket, key and etag; requests then follows it to the redirect URL, the bucket itself, with an unsigned GET, which is 403 like any anonymous request
 test_s3.py::test_post_object_upload_checksum  # consistent with AWS: POST Object denies (403) the form field x-amz-checksum-sha256, which the policy has no condition for; Amazon S3 requires a condition for every field but a few, e.g. file, policy, x-amz-signature
 test_s3.py::test_put_obj_with_tags  # unverified: expects GetObjectTagging to sort the tags by key, as RGW does; Amazon S3 documents no order

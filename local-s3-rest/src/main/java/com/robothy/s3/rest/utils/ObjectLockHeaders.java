@@ -77,7 +77,7 @@ public final class ObjectLockHeaders {
   /**
    * Parse a retention mode.
    *
-   * @param name the name of the header or element that carries it, which an error reports.
+   * @param name the name of the header that carries it, which an error reports.
    * @param value the mode.
    * @return the mode.
    * @throws LocalS3InvalidArgumentException if the value isn't a mode.
@@ -123,7 +123,7 @@ public final class ObjectLockHeaders {
   /**
    * Parse the status of a legal hold.
    *
-   * @param name the name of the header or element that carries it, which an error reports.
+   * @param name the name of the header that carries it, which an error reports.
    * @param value {@code ON} or {@code OFF}.
    * @return {@code true} for {@code ON}.
    * @throws LocalS3InvalidArgumentException if the value is neither.

@@ -62,7 +62,7 @@ class ObjectLockController {
       if (retention == null || retention.getMode() == null) {
         throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
-      ObjectLockMode mode = ObjectLockHeaders.parseMode("Mode", retention.getMode());
+      ObjectLockMode mode = parseMode(retention.getMode());
       Integer days = retention.getDays();
       Integer years = retention.getYears();
       if ((days == null) == (years == null)) {
@@ -100,8 +100,7 @@ class ObjectLockController {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
     String key = RequestAssertions.assertObjectKeyProvided(request);
     ObjectLockRetention retention = readBody(request, ObjectLockRetention.class);
-    ObjectLockMode mode = retention.getMode() == null ? null
-        : ObjectLockHeaders.parseMode("Mode", retention.getMode());
+    ObjectLockMode mode = retention.getMode() == null ? null : parseMode(retention.getMode());
     Long retainUntilDate = retention.getRetainUntilDate() == null ? null
         : ObjectLockHeaders.parseDate("RetainUntilDate", retention.getRetainUntilDate());
     objectService.putObjectRetention(bucketName, key, request.parameter("versionId").orElse(null), mode,
@@ -123,7 +122,7 @@ class ObjectLockController {
     if (legalHold.getStatus() == null) {
       throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
     }
-    boolean on = ObjectLockHeaders.parseLegalHold("Status", legalHold.getStatus());
+    boolean on = parseLegalHold(legalHold.getStatus());
     objectService.putObjectLegalHold(bucketName, key, request.parameter("versionId").orElse(null), on);
     ResponseUtils.addCommonHeaders(response).status(HttpResponseStatus.OK);
   }
@@ -133,6 +132,24 @@ class ObjectLockController {
     String key = RequestAssertions.assertObjectKeyProvided(request);
     boolean on = objectService.getObjectLegalHold(bucketName, key, request.parameter("versionId").orElse(null));
     writeXml(response, new ObjectLockLegalHold(ObjectLockHeaders.formatLegalHold(on)));
+  }
+
+  // Mode and Status are enumerations of the XML schema of Amazon S3, so another value in a body is MalformedXML, while
+  // ObjectLockHeaders answers InvalidArgument for it in a header.
+  private static ObjectLockMode parseMode(String value) {
+    ObjectLockMode mode = ObjectLockMode.parse(value.trim());
+    if (mode == null) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
+    return mode;
+  }
+
+  private static boolean parseLegalHold(String value) {
+    return switch (value.trim()) {
+      case "ON" -> true;
+      case "OFF" -> false;
+      default -> throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    };
   }
 
   private <T> T readBody(RouterHttpRequest request, Class<T> type) throws Exception {

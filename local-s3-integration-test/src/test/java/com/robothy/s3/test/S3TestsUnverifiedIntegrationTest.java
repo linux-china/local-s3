@@ -6,8 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.robothy.s3.rest.LocalS3;
 import io.github.robothy.s3.RealS3;
 import java.net.URI;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -40,8 +38,6 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * fails is a {@code divergence} of LocalS3.
  */
 class S3TestsUnverifiedIntegrationTest {
-
-  private static final String KEY = "file1";
 
   private static final String MULTIPART_KEY = "mymultipart";
 
@@ -93,8 +89,6 @@ class S3TestsUnverifiedIntegrationTest {
     s3.createBucket(request -> request.bucket(bucket));
     String uploadId = null;
     try {
-      s3.putObject(request -> request.bucket(lockedBucket).key(KEY), RequestBody.fromString("abc"));
-
       // test_multipart_resend_first_finishes_last uploads part 1 twice at once, and completes with the entity tag of
       // the upload that finished first, then with the one of the upload that finished last, which is the part.
       String upload = s3.createMultipartUpload(request -> request.bucket(bucket).key(MULTIPART_KEY)).uploadId();
@@ -104,25 +98,11 @@ class S3TestsUnverifiedIntegrationTest {
       String finishedLast = s3.uploadPart(request -> request.bucket(bucket).key(MULTIPART_KEY).uploadId(upload)
           .partNumber(1), RequestBody.fromString("AAAAAAAA")).eTag();
 
-      Instant tomorrow = Instant.now().plus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
       List<Check> checks = List.of(
-          new Check("test_object_lock_put_legal_hold_invalid_status", "400 MalformedXML", "400 InvalidArgument",
-              () -> answer(() -> s3.putObjectLegalHold(request -> request.bucket(lockedBucket).key(KEY)
-                  .legalHold(legalHold -> legalHold.status("abc"))))),
           new Check("test_object_lock_put_obj_lock_invalid_days", "400 InvalidRetentionPeriod", "400 InvalidArgument",
               () -> putDefaultRetention(s3, lockedBucket, "GOVERNANCE", 0, null)),
-          new Check("test_object_lock_put_obj_lock_invalid_mode (abc)", "400 MalformedXML", "400 InvalidArgument",
-              () -> putDefaultRetention(s3, lockedBucket, "abc", null, 1)),
-          new Check("test_object_lock_put_obj_lock_invalid_mode (governance)", "400 MalformedXML",
-              "400 InvalidArgument", () -> putDefaultRetention(s3, lockedBucket, "governance", null, 1)),
           new Check("test_object_lock_put_obj_lock_invalid_years", "400 InvalidRetentionPeriod", "400 InvalidArgument",
               () -> putDefaultRetention(s3, lockedBucket, "GOVERNANCE", null, -1)),
-          new Check("test_object_lock_put_obj_retention_invalid_mode (governance)", "400 MalformedXML",
-              "400 InvalidArgument", () -> answer(() -> s3.putObjectRetention(request -> request.bucket(lockedBucket)
-                  .key(KEY).retention(retention -> retention.mode("governance").retainUntilDate(tomorrow))))),
-          new Check("test_object_lock_put_obj_retention_invalid_mode (abc)", "400 MalformedXML",
-              "400 InvalidArgument", () -> answer(() -> s3.putObjectRetention(request -> request.bucket(lockedBucket)
-                  .key(KEY).retention(retention -> retention.mode("abc").retainUntilDate(tomorrow))))),
           new Check("test_multipart_resend_first_finishes_last", "200, and the content of the upload that finished last",
               "400 InvalidPart", () -> answer(() -> s3.completeMultipartUpload(request -> request.bucket(bucket)
                   .key(MULTIPART_KEY).uploadId(upload).multipartUpload(parts -> parts.parts(
