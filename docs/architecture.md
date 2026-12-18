@@ -235,8 +235,8 @@ many are in heap (`LOCAL_S3_OBJECT_METADATA_CACHE_MAX_ENTRIES`) and evicts the l
 change holds is pinned until the change is written.
 
 **Sharing.** MVStore locks the file it opens, so the services of a JVM that use the same data directory share one open
-store, reference-counted, and closed when the last of them shuts down. The file is compacted on that close, and while
-the store is open once most of it is room that superseded chunks take.
+store, reference-counted, and closed when the last of them shuts down. The file is compacted once most of it is room
+that superseded chunks take: in place for a bounded time while the store is open, and rewritten when it is closed.
 
 **Commits.** `PersistencePolicy.DURABLE` commits every change before its request is answered; `FAST` lets MVStore
 commit in the background, at most a second later, and commits the rest on close. `DURABLE` survives a killed process,

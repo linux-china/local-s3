@@ -32,9 +32,9 @@ import org.h2.mvstore.MVStoreException;
  * {@linkplain #persistent(Path)} rejects one that is open read-only.
  *
  * <p>The first holder that opens a directory for writing starts the {@linkplain UnreferencedContentSweeper}. The file is
- * compacted when the last holder closes it, and while it runs once it is mostly superseded chunks
- * ({@linkplain #compactIfWasteful()}), so that a long-running service, e.g. in an IDE, doesn't keep the room of every
- * write it took.
+ * compacted once it is mostly superseded chunks: while it runs ({@linkplain #compactIfWasteful()}), so that a
+ * long-running service, e.g. in an IDE, doesn't keep the room of every write it took, and when the last holder closes
+ * it ({@linkplain #closeCompactionTime()}).
  *
  * <p>A {@linkplain PersistencePolicy#FAST} store holds the actions of {@linkplain #whenDurable(Runnable)} until
  * MVStore has written the chunk that holds the change they follow, so that a killed process never leaves metadata
@@ -50,12 +50,11 @@ public final class LocalS3Store implements AutoCloseable {
   public static final String FILE_NAME = "buckets.mvstore";
 
   /**
-   * Time allotted to compacting the file when the last holder closes the store. {@code -1} compacts it fully, by
-   * writing the live metadata to a new file: the cost is the metadata that the store holds, not the size the file
-   * grew to, and it is what leaves a data directory at the size of what it holds rather than of what was written to
-   * it. See {@linkplain PersistencePolicy#DURABLE}.
+   * The live metadata up to which a wasteful file is rewritten when the last holder closes the store, in bytes.
+   * Rewriting costs the live metadata, about a second per hundred megabytes; for more, a shutdown, e.g. of an IDE, or
+   * of a container that {@code docker stop} kills after 10 seconds, would wait for it too long.
    */
-  private static final int CLOSE_COMPACTION_TIME = -1;
+  static final long CLOSE_REWRITE_MAX_LIVE_BYTES = 256L * 1024 * 1024;
 
   /**
    * How often a store open for writing checks whether its file is worth compacting, in seconds.
@@ -320,7 +319,7 @@ public final class LocalS3Store implements AutoCloseable {
       if (compaction == null || store.isClosed() || store.isReadOnly()) {
         return false;
       }
-      if (store.getFileStore().size() < COMPACTION_MIN_FILE_SIZE || liveFillRate() >= COMPACTION_MAX_FILL_RATE) {
+      if (store.getFileStore().size() < COMPACTION_MIN_FILE_SIZE || !isMostlySuperseded()) {
         return false;
       }
       // Compacting overwrites the chunks it frees whatever the retention time is, and leaves the retention time at
@@ -333,6 +332,14 @@ public final class LocalS3Store implements AutoCloseable {
       }
       return true;
     }
+  }
+
+  /**
+   * Whether less than {@value #COMPACTION_MAX_FILL_RATE}% of the file is live metadata, i.e. whether compacting it
+   * reclaims at least as much as it rewrites.
+   */
+  private boolean isMostlySuperseded() {
+    return liveFillRate() < COMPACTION_MAX_FILL_RATE;
   }
 
   /**
@@ -516,9 +523,9 @@ public final class LocalS3Store implements AutoCloseable {
       }
     }
     if (!store.isClosed()) {
-      // Writes what is left, and compacts the file: a commit appends a chunk rather than replacing what it
-      // supersedes, so without this a data directory keeps the room that every write it ever took needed.
-      store.close(CLOSE_COMPACTION_TIME);
+      // Writes what is left, and compacts the file if most of it is superseded chunks: a commit appends a chunk rather
+      // than replacing what it supersedes, so without this a data directory keeps the room that its writes needed.
+      store.close(closeCompactionTime());
     }
     // Every change is written now. If closing failed, the actions are dropped: what they would have deleted is
     // unreferenced content, which the sweep deletes when the data directory is opened next.
@@ -528,6 +535,31 @@ public final class LocalS3Store implements AutoCloseable {
       durabilityWaiters.clear();
     }
     waiters.forEach(DurabilityWaiter::runQuietly);
+  }
+
+  /**
+   * How to compact the file when the store is closed, as the argument of {@linkplain MVStore#close(int)}: {@code -1}
+   * rewrites the file with the live metadata, {@code 0} leaves it as it is.
+   *
+   * <p>Only a file that is mostly superseded chunks is rewritten, whatever its size, since nothing waits for the store
+   * anymore: rewriting one that is mostly live costs as much and reclaims little. Neither is compacted in place for a
+   * bounded time, as while the store runs: that moves the live chunks only once it has rewritten a partly live one, so
+   * a file whose superseded chunks are whole, e.g. after a bulk load wrote every key again, keeps its size.
+   *
+   * @return {@code -1} to rewrite the file, {@code 0} for a store that is not open for writing, a file that is mostly
+   *     live, or one that holds more than {@value #CLOSE_REWRITE_MAX_LIVE_BYTES} bytes of live metadata.
+   */
+  int closeCompactionTime() {
+    if (store.isClosed() || store.isReadOnly()) {
+      return 0;
+    }
+    return closeCompactionTime(liveFillRate(), store.getFileStore().size());
+  }
+
+  static int closeCompactionTime(int liveFillRate, long fileSize) {
+    boolean rewrite = liveFillRate < COMPACTION_MAX_FILL_RATE
+        && fileSize / 100 * liveFillRate <= CLOSE_REWRITE_MAX_LIVE_BYTES;
+    return rewrite ? -1 : 0;
   }
 
   /**

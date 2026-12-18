@@ -534,8 +534,11 @@ Either way the room of superseded chunks is given back:
   used by live metadata is compacted, which rewrites the live metadata, syncs it, and truncates the file. It holds the
   store for at most a second, so the commits of the requests in flight wait for it. A service that runs for long, e.g.
   in an IDE, therefore doesn't keep the room of every write it ever took;
-+ **when the last holder closes the store**: the file is compacted fully, so a data directory rests at the size of the
-  metadata it holds. Compaction costs the live metadata, not the size the file grew to, so it stays quick.
++ **when the last holder closes the store**: a file that is less than half used by live metadata, whatever its size,
+  is rewritten with the live metadata, compressed. That costs the live metadata, about a second per 100 MB, so it is
+  skipped for more than 256 MB of it, which would hold up a shutdown, e.g. beyond the 10 seconds that `docker stop`
+  grants; the room then stays in the file, and later writes reuse it. A file that is at least half used is closed as
+  it is: rewriting it would cost as much and reclaim little.
 
 ### Opening a large data path
 

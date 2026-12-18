@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.robothy.s3.core.exception.DataPathLockedException;
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.h2.mvstore.MVMap;
 import org.junit.jupiter.api.Test;
@@ -113,8 +115,8 @@ class LocalS3StoreTest {
 
   /**
    * A commit appends a chunk rather than replacing what it supersedes, so a store that is written a lot leaves a file
-   * far larger than the data in it. Closing it compacts the file, so a data directory rests at the size of what it
-   * holds.
+   * far larger than the data in it. Closing it compacts the file, small as it is, so a data directory rests at about
+   * the size of what it holds.
    */
   @Test
   void compactsTheFileWhenTheLastHolderClosesIt(@TempDir Path dataPath) throws IOException {
@@ -138,6 +140,58 @@ class LocalS3StoreTest {
     try (LocalS3Store reopened = LocalS3Store.persistent(dataPath)) {
       assertEquals("value-1999", reopened.store().openMap("objects/b").get("the-key"));
     }
+  }
+
+  /**
+   * Closing a store rewrites none of a file that is mostly live metadata: a full rewrite costs that metadata, seconds for
+   * a few hundred megabytes, on every shutdown, while reclaiming little. A rewrite writes a new file and renames it over
+   * the old one, which gives it another file key.
+   */
+  @Test
+  void closingAStoreWhoseFileIsMostlyLiveLeavesTheFileAsItIs(@TempDir Path dataPath) throws IOException {
+    Path file = dataPath.resolve(LocalS3Store.FILE_NAME);
+    Object fileKey;
+    try (LocalS3Store store = LocalS3Store.persistent(dataPath)) {
+      MVMap<String, String> map = store.store().openMap("objects/b");
+      // Distinct keys, so that every chunk stays live.
+      for (int i = 0; i < 2_000; i++) {
+        map.put("key-" + i, "value-" + i);
+      }
+      store.store().commit();
+      assertEquals(0, store.closeCompactionTime(), "Fill rate " + store.liveFillRate() + "%");
+      fileKey = Files.readAttributes(file, BasicFileAttributes.class).fileKey();
+    }
+    assumeTrue(fileKey != null, "The file system has no file keys.");
+
+    assertEquals(fileKey, Files.readAttributes(file, BasicFileAttributes.class).fileKey(), "The file was rewritten.");
+    try (LocalS3Store reopened = LocalS3Store.persistent(dataPath)) {
+      assertEquals("value-1999", reopened.store().openMap("objects/b").get("key-1999"));
+    }
+  }
+
+  /**
+   * Closing rewrites a file that is mostly superseded chunks, however small, unless the live metadata would take a
+   * shutdown too long to rewrite; a store that can't be written isn't compacted.
+   */
+  @Test
+  void onlyAWastefulFileOfBoundedLiveMetadataIsRewrittenOnClose(@TempDir Path dataPath) {
+    try (LocalS3Store store = LocalS3Store.persistent(dataPath)) {
+      MVMap<String, String> map = store.store().openMap("objects/b");
+      for (int i = 0; i < 500; i++) {
+        map.put("the-key", "value-" + i);
+        store.store().commit();
+      }
+      assertTrue(store.store().getFileStore().size() < LocalS3Store.COMPACTION_MIN_FILE_SIZE);
+      assertEquals(-1, store.closeCompactionTime(), "Fill rate " + store.liveFillRate() + "%");
+    }
+    try (LocalS3Store readOnly = LocalS3Store.readOnly(dataPath)) {
+      assertEquals(0, readOnly.closeCompactionTime());
+    }
+
+    long megabyte = 1024 * 1024;
+    assertEquals(-1, LocalS3Store.closeCompactionTime(49, 500 * megabyte), "245 MB of live metadata");
+    assertEquals(0, LocalS3Store.closeCompactionTime(50, 8 * megabyte), "Half of the file is live");
+    assertEquals(0, LocalS3Store.closeCompactionTime(40, 1024 * megabyte), "410 MB of live metadata");
   }
 
   /**

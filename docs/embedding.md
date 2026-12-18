@@ -635,8 +635,8 @@ default, i.e. a quarter of the IDE's heap. Give it a limit of its own, e.g.
 2. The requests in flight get up to 5 seconds to finish and write their responses. Whatever still runs after that is
    interrupted, and its response cut off.
 3. The data directory is released: what a `FAST` service hasn't committed yet is committed, `buckets.mvstore` is
-   compacted to the size of the metadata it holds, and the file lock is given up, so that another service or process
-   can open the directory.
+   rewritten to the size of the metadata it holds if most of it is room that superseded chunks take, and the file lock
+   is given up, so that another service or process can open the directory.
 
 What follows from that order:
 
@@ -649,10 +649,10 @@ What follows from that order:
   service in parallel with it, possibly before the parts of the plugin that still use it. With
   `netty(netty -> netty.registerShutdownHook(false))` the IDE alone stops the service. An IDE that is killed, or
   crashes, then leaves the directory as a killed process does: a `FAST` service loses at most the last second, a
-  `DURABLE` one nothing, and the file is compacted the next time the service is shut down.
-+ **Don't block the UI thread.** `close()` takes up to the 5 seconds of step 2, plus the compaction of step 3. A plugin
-  that stops or restarts the service on an action of the user, e.g. after a change of its port, does that on a
-  background thread.
+  `DURABLE` one nothing, and the file is compacted the next time the service runs or is shut down.
++ **Don't block the UI thread.** `close()` takes up to the 5 seconds of step 2, plus the rewrite of step 3, if there
+  is one, about a second per 100 MB of metadata. A plugin that stops or restarts the service on an action of the user,
+  e.g. after a change of its port, does that on a background thread.
 + **Restart in order.** A new service over the same directory is started only once the old one is shut down, see
   [One data directory, one service](#one-data-directory-one-service). An `IN_MEMORY` service keeps its data across
   such a restart with `newService.takeOverDataOf(oldService)`, called after the old one is shut down and before the new
