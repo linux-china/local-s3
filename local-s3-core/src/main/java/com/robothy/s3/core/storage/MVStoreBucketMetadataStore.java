@@ -286,7 +286,7 @@ public class MVStoreBucketMetadataStore implements MetadataStore<BucketMetadata>
           // doesn't end up holding the metadata of all of them.
           ref.attach(key, source, objectMetadataCache);
           ref.unpin();
-          objectMetadataCache.recordRead(ref);
+          objectMetadataCache.track(ref);
         }
       }
     }

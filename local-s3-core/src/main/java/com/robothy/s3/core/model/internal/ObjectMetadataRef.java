@@ -78,6 +78,18 @@ public final class ObjectMetadataRef {
    */
   private volatile boolean pinned;
 
+  /**
+   * Whether the {@linkplain #cache} tracks this reference, i.e. whether a read only needs to mark it as read. Written
+   * under the lock of the cache.
+   */
+  volatile boolean tracked;
+
+  /**
+   * Whether the metadata was read since the clock of the {@linkplain #cache} last passed this reference, which spares
+   * it once. Set by readers without a lock, cleared by the cache under its lock.
+   */
+  volatile boolean referenced;
+
   private ObjectMetadataRef(String key, ObjectMetadata metadata, Function<String, String> source,
                             ObjectMetadataCache cache) {
     this.key = key;
@@ -153,18 +165,51 @@ public final class ObjectMetadataRef {
    */
   public ObjectMetadata get() {
     ObjectMetadata inHeap = metadata;
+    if (inHeap != null && tracked) {
+      // Written only if it is not set yet, so that the readers of a hot key share its cache line instead of
+      // invalidating it for each other.
+      if (!referenced) {
+        referenced = true;
+      }
+      return inHeap;
+    }
     ObjectMetadata answer = inHeap == null ? load() : inHeap;
     ObjectMetadataCache bound = cache;
     if (bound != null) {
-      // Every read, not only the ones that had to load, so that the references in heap are the ones in use.
-      bound.recordRead(this);
+      bound.track(this);
     }
     return answer;
   }
 
   /**
+   * The metadata, for the callers that walk the objects of a bucket, e.g. a listing. Reading it doesn't mark it as
+   * read, and metadata that had to be read from the store is kept in heap only while the cache has room: walking a
+   * bucket that is larger than the cache evicts nothing that the service serves, and a bucket that fits in the room
+   * left is read from the store once, however often it is listed.
+   *
+   * @return the metadata; never {@code null}.
+   */
+  public ObjectMetadata scan() {
+    ObjectMetadata inHeap = metadata;
+    if (inHeap != null) {
+      return inHeap;
+    }
+    ObjectMetadataCache bound = cache;
+    if (bound != null && !bound.hasRoom()) {
+      return read();
+    }
+    // Room may run out before it is tracked, which then evicts one reference, as a read would.
+    ObjectMetadata loaded = load();
+    if (bound != null) {
+      bound.track(this);
+    }
+    return loaded;
+  }
+
+  /**
    * The metadata, without keeping it in heap if it had to be read: for the callers that walk every object of a bucket
-   * once, e.g. counting them, which would otherwise evict everything that is cached in favour of what they walk.
+   * once, e.g. counting them, which would otherwise evict everything that is cached in favour of what they walk, or
+   * fill the cache with it.
    *
    * @return the metadata; never {@code null}.
    */

@@ -101,7 +101,9 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
   private void applyToObject(BucketMetadata bucket, String key, List<LifecycleRule> rules, long now,
                              List<LifecycleActionAns> actions) {
     String bucketName = bucket.getBucketName();
-    ObjectMetadata object = bucket.getObjectMetadataRef(key).map(ObjectMetadataRef::get).orElseThrow();
+    // A run walks every object that a rule selects, so it reads them as a listing does, without evicting what the reads
+    // of objects use; the metadata that a change takes hold of is in heap from then on, and is read again from there.
+    ObjectMetadata object = bucket.getObjectMetadataRef(key).map(ObjectMetadataRef::scan).orElseThrow();
     VersionedObjectMetadata current = object.getLatest();
     if (!current.isDeleted()) {
       LifecycleRule expiring = rules.stream()
@@ -117,6 +119,7 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
           return;
         }
         DeleteObjectAns marker = DeleteObjectService.deleteWithoutVersionId(storage(), bucket, key);
+        object = bucket.getObjectMetadataRef(key).map(ObjectMetadataRef::scan).orElseThrow();
         publishChange(S3Change.objectDeleted(OPERATION, bucketName, key, marker.getVersionId(), true));
         actions.add(new LifecycleActionAns(bucketName, expiring.id(), LifecycleActionAns.Type.DELETE_MARKER_CREATED,
             key, marker.getVersionId(), null));
@@ -126,9 +129,8 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
       return;
     }
 
-    expireNoncurrentVersions(bucket, key, rules, now, actions);
+    object = expireNoncurrentVersions(bucket, key, object, rules, now, actions);
 
-    object = bucket.getObjectMetadataRef(key).map(ObjectMetadataRef::get).orElseThrow();
     if (object.getVersionedObjectMap().size() == 1 && object.getLatest().isDeleted()) {
       // A configuration stored before tag filters were refused with ExpiredObjectDeleteMarker may still have one; a
       // delete marker has no tags, so such a rule never selects it.
@@ -146,12 +148,16 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
     }
   }
 
-  private void expireNoncurrentVersions(BucketMetadata bucket, String key, List<LifecycleRule> rules, long now,
-                                        List<LifecycleActionAns> actions) {
+  /**
+   * @param object the metadata of the object as it is now.
+   * @return the metadata of the object once the expired versions are removed.
+   */
+  private ObjectMetadata expireNoncurrentVersions(BucketMetadata bucket, String key, ObjectMetadata object,
+                                                  List<LifecycleRule> rules, long now,
+                                                  List<LifecycleActionAns> actions) {
     if (rules.stream().allMatch(rule -> rule.noncurrentDays() == null)) {
-      return;
+      return object;
     }
-    ObjectMetadata object = bucket.getObjectMetadataRef(key).map(ObjectMetadataRef::get).orElseThrow();
     List<Map.Entry<String, VersionedObjectMetadata>> versions = List.copyOf(object.getVersionedObjectMap().entrySet());
     List<Map.Entry<String, LifecycleRule>> expired = new ArrayList<>();
     for (int i = 1; i < versions.size(); i++) {
@@ -170,7 +176,7 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
       }
     }
     if (expired.isEmpty()) {
-      return;
+      return object;
     }
 
     // Marks the object as changed, so that the metadata store writes it.
@@ -189,6 +195,7 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
       actions.add(new LifecycleActionAns(bucket.getBucketName(), entry.getValue().id(),
           LifecycleActionAns.Type.NONCURRENT_VERSION_EXPIRED, key, returnedVersionId, null));
     }
+    return object;
   }
 
   private void abortUploads(BucketMetadata bucket, List<LifecycleRule> rules, long now,

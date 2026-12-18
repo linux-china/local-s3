@@ -586,9 +586,12 @@ configured with the environment variable, or system property, `LOCAL_S3_OBJECT_M
 LOCAL_S3_OBJECT_METADATA_CACHE_MAX_ENTRIES=200000 java -jar local-s3-standalone-2.5.0.jar
 ```
 
-Raising it trades heap for fewer reads of the store; the objects that a service serves stay in heap either way, since
-what is dropped is what was read longest ago. An `IN_MEMORY` service holds all of its objects, having nowhere to read
-them back from, so the bound doesn't apply to it and `loadedObjects` equals `objects`.
+Raising it trades heap for fewer reads of the store; the objects that a service keeps reading stay in heap either way,
+since what is dropped is what wasn't read again since the cache last passed over it. A listing, or a lifecycle run,
+keeps the metadata it reads only while the cache has room: once the cache is full, a listing reads the objects that
+aren't in heap from the store each time, rather than dropping what the service reads. An `IN_MEMORY` service holds all
+of its objects, having nowhere to read them back from, so the bound doesn't apply to it and `loadedObjects` equals
+`objects`.
 
 ## Health check
 

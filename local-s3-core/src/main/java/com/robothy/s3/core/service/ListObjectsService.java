@@ -42,7 +42,8 @@ public interface ListObjectsService extends LocalS3MetadataApplicable {
   /**
    * Once a key rolls up into a common prefix, the rest of the prefix is skipped with one lookup, so a page costs
    * O(page size &times; log N) however many keys it rolls up. Delete markers are stepped over by their reference,
-   * without reading their metadata from the store.
+   * without reading their metadata from the store. The listed objects are read with {@linkplain ObjectMetadataRef#scan()},
+   * so that listing a large bucket doesn't evict the metadata that the reads of objects use.
    */
   static ListObjectsAns listObjectsAndCommonPrefixes(NavigableMap<String, ObjectMetadataRef> filteredObjects, String effectivePrefix, String delimiter, int maxKeys) {
     if (filteredObjects.isEmpty() || 0 == maxKeys) {
@@ -71,7 +72,7 @@ public interface ListObjectsService extends LocalS3MetadataApplicable {
         commonPrefixes.add(commonPrefix.get());
         entries = ListItemUtils.skipPrefix(filteredObjects, commonPrefix.get()).entrySet().iterator();
       } else {
-        objects.add(fetchLatestObject(key, entry.getValue().get()));
+        objects.add(fetchLatestObject(key, entry.getValue().scan()));
       }
 
       int keyCount = commonPrefixes.size() + objects.size();

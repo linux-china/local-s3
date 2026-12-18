@@ -324,6 +324,57 @@ class FileSystemLocalS3ManagerTest {
   }
 
   /**
+   * Walking a bucket of more objects than the service keeps in heap, i.e. listing it or running its lifecycle, leaves
+   * the metadata of the objects that are read in heap: a walk reads what isn't in heap without evicting anything for
+   * it. A listing used to evict all of it in favour of what it listed, so the reads after it went to the store again.
+   */
+  @Test
+  void walkingABucketLeavesTheObjectsInUseInHeap() {
+    withObjectMetadataCacheOf(20, () -> {
+      LocalS3Manager manager = LocalS3Manager.createFileSystemS3Manager(dataPath);
+      manager.bucketService().createBucket(BUCKET);
+      for (int i = 0; i < 200; i++) {
+        putObject(manager.objectService(), String.format("logs/%03d.txt", i), "content-" + i);
+      }
+      // Due in ten years: a run reads every object that the rule selects, and expires none of them.
+      manager.bucketService().putBucketLifecycleConfiguration(BUCKET, "<LifecycleConfiguration><Rule><ID>r</ID>"
+          + "<Status>Enabled</Status><Filter/><Expiration><Days>3650</Days></Expiration></Rule>"
+          + "</LifecycleConfiguration>", null);
+      manager.close();
+
+      LocalS3Manager restarted = LocalS3Manager.createFileSystemS3Manager(dataPath);
+      ObjectService objects = restarted.objectService();
+      BucketMetadata bucket = restarted.bucketService().localS3Metadata().getBucketMetadata(BUCKET).orElseThrow();
+      List<String> inUse = List.of("logs/007.txt", "logs/123.txt", "logs/199.txt");
+      inUse.forEach(key -> getObject(objects, key));
+      inUse.forEach(key -> getObject(objects, key));
+
+      List<String> listed = new ArrayList<>();
+      String marker = null;
+      do {
+        var page = objects.listObjects(BUCKET, null, null, marker, 50, null);
+        page.getObjects().forEach(object -> listed.add(object.key()));
+        marker = page.getNextMarker().orElse(null);
+      } while (marker != null);
+      assertEquals(200, listed.size());
+      assertEquals(200, objects.listObjectVersions(BUCKET, null, null, 1000, null, null).getVersions().size());
+      for (String key : inUse) {
+        assertTrue(bucket.getObjectMetadataRef(key).orElseThrow().isLoaded(), key + " was evicted by a listing.");
+      }
+
+      assertEquals(List.of(), objects.applyLifecycle(BUCKET, java.time.Instant.now()));
+      for (String key : inUse) {
+        assertTrue(bucket.getObjectMetadataRef(key).orElseThrow().isLoaded(), key + " was evicted by a lifecycle run.");
+      }
+      assertTrue(restarted.statistics().loadedObjects() <= 20,
+          "Holds the metadata of " + restarted.statistics().loadedObjects() + " objects, more than the bound of 20.");
+      assertEquals("content-123", getObject(objects, "logs/123.txt"));
+      restarted.close();
+      return null;
+    });
+  }
+
+  /**
    * A bucket records the greatest generated ID it references as it is written, which is what a service that opens the
    * data directory seeds its ID generator from instead of reading the metadata of every object to find the IDs in
    * use. That the seeding then works is covered by {@code DefaultFileSystemS3MetadataLoaderTest}, which needs a fresh

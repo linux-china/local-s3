@@ -91,7 +91,8 @@ public interface ListObjectVersionsService extends LocalS3MetadataApplicable {
       while (entries.hasNext()) {
         Map.Entry<String, ObjectMetadataRef> entry = entries.next();
         String key = entry.getKey();
-        // Only the keys of the page have their metadata read; the ones rolled up into a common prefix are skipped.
+        // Only the keys of the page have their metadata read, without evicting what the reads of objects use; the ones
+        // rolled up into a common prefix are skipped.
         ObjectMetadataRef ref = entry.getValue();
         String nextVersionIdMarker;
         boolean truncatedInKey;
@@ -102,7 +103,7 @@ public interface ListObjectVersionsService extends LocalS3MetadataApplicable {
           truncatedInKey = false;
           entries = ListItemUtils.skipPrefix(candidates, commonPrefix).entrySet().iterator();
         } else {
-          ObjectMetadata objectMetadata = ref.get();
+          ObjectMetadata objectMetadata = ref.scan();
           Fetched fetched = fetchVersions(versionItems, commonPrefixes, key, objectMetadata.getVersionedObjectMap(),
               true, maxKeys, objectMetadata.getVirtualVersion().orElse(null));
           nextVersionIdMarker = fetched.lastVersionId();

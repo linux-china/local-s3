@@ -250,8 +250,12 @@ filters all vectors of an index anyway. A store of an earlier 2.5 snapshot, whic
 
 **Lazy loading.** Opening a persistent store reads the keys of the objects, not their metadata. Each key gets an
 `ObjectMetadataRef`, which reads the metadata from `objects/<bucket>` and `versions/<bucket>` on first use; `ObjectMetadataCache` bounds how
-many are in heap (`LOCAL_S3_OBJECT_METADATA_CACHE_MAX_ENTRIES`) and evicts the least recently read. A reference that a
-change holds is pinned until the change is written.
+many are in heap (`LOCAL_S3_OBJECT_METADATA_CACHE_MAX_ENTRIES`). It evicts with a clock (second chance): reading
+metadata that is in heap only sets a flag of its reference, without a lock, and room is made by sweeping the references
+in turn, sparing, once, those read since the sweep last passed them. A walk over the objects of a bucket, i.e. a listing
+or a lifecycle run, reads them without marking them as read, and keeps what it had to read only while the cache has
+room, so walking a bucket larger than the cache doesn't push out the metadata that the service serves. A reference that
+a change holds is pinned until the change is written.
 
 **Sharing.** MVStore locks the file it opens, so the services of a JVM that use the same data directory share one open
 store, reference-counted, and closed when the last of them shuts down. The file is compacted once most of it is room

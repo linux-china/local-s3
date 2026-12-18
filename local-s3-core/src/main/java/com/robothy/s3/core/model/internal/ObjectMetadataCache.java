@@ -1,9 +1,6 @@
 package com.robothy.s3.core.model.internal;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.Arrays;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,9 +9,14 @@ import org.slf4j.LoggerFactory;
  * Bounds how much object metadata a LocalS3 service that reads its buckets from a store keeps in heap.
  *
  * <p>The buckets of such a service hold an {@linkplain ObjectMetadataRef} per key, which reads the metadata of its key
- * when something needs it. This keeps the references whose metadata was read most recently, and evicts the others, so
- * that walking a bucket of a million objects costs the objects it walks rather than all of them. A reference that a
- * change has taken hold of is pinned until the change is written, and is kept whatever its age.
+ * when something needs it. This keeps a bounded number of the references whose metadata was read, and evicts the
+ * others, so that walking a bucket of a million objects costs the objects it walks rather than all of them. A reference
+ * that a change has taken hold of is pinned until the change is written, and is kept whatever its age.
+ *
+ * <p>It evicts with a clock (second chance) rather than in order of use: a reference that is read while it is tracked
+ * only sets a flag of its own, so the reads of the metadata in heap, which are most of them, don't serialize on this
+ * cache. The lock is taken only to start tracking a reference, i.e. after its metadata was read from, or written to,
+ * the store, which costs far more.
  *
  * <p>One cache serves every bucket of a service, so the bound is on the service rather than on each of its buckets: a
  * service with one large bucket gets the same heap as one with a thousand small ones.
@@ -62,17 +64,29 @@ public final class ObjectMetadataCache {
     return new ObjectMetadataCache(maxEntries);
   }
 
-  /**
-   * Guards {@linkplain #entries}. Held only while entries are recorded or chosen to be evicted, never while metadata
-   * is read from a store.
-   */
-  private final ReentrantLock lock = new ReentrantLock();
+  private static final int INITIAL_CAPACITY = 64;
 
   /**
-   * The references whose metadata is in heap, ordered by access, so that the least recently used one comes first.
-   * Identity based, since a reference stands for one key of one bucket and defines no {@code equals}.
+   * Guards the clock. Held only while a reference starts being tracked, never while metadata is read from a store.
+   * Package private for the tests that hold it to show that a read of metadata in heap doesn't wait for it.
    */
-  private final LinkedHashMap<ObjectMetadataRef, Boolean> entries = new LinkedHashMap<>(16, 0.75f, true);
+  final ReentrantLock lock = new ReentrantLock();
+
+  /**
+   * The tracked references, the first {@linkplain #size} slots of it. Grown to {@linkplain #maxEntries} as references
+   * are tracked, rather than allocated whole, since the bound may be set far above what a service reads.
+   */
+  private ObjectMetadataRef[] clock = new ObjectMetadataRef[0];
+
+  /**
+   * The number of tracked references. Volatile so that {@linkplain #hasRoom()} can be asked without the lock.
+   */
+  private volatile int size;
+
+  /**
+   * The slot that is looked at next for a reference to evict.
+   */
+  private int hand;
 
   private final int maxEntries;
 
@@ -90,54 +104,83 @@ public final class ObjectMetadataCache {
   }
 
   /**
-   * The number of references whose metadata is in heap.
+   * The number of references that the cache tracks, i.e. whose metadata is in heap and may be evicted.
    *
-   * @return the number of cached references.
+   * @return the number of tracked references.
    */
   public int size() {
+    return size;
+  }
+
+  /**
+   * Whether a reference can be tracked without evicting another one: only then does a walk over the objects of a
+   * bucket keep what it reads, see {@linkplain ObjectMetadataRef#scan()}.
+   *
+   * @return {@code true} if the cache holds fewer references than its bound.
+   */
+  boolean hasRoom() {
+    return size < maxEntries;
+  }
+
+  /**
+   * Start tracking a reference whose metadata is in heap, i.e. that was just read from, or written to, the store,
+   * evicting a reference that was not read since the clock last passed it if the cache is at its bound. Does nothing to
+   * a reference that is tracked already, or whose metadata is no longer in heap.
+   *
+   * <p>A reference starts unmarked, so that an object that is read once, e.g. by a client that downloads every object
+   * of a bucket once, makes way before one that is read again.
+   *
+   * @param ref the reference whose metadata is in heap.
+   */
+  public void track(ObjectMetadataRef ref) {
+    if (maxEntries == Integer.MAX_VALUE) {
+      return;
+    }
     lock.lock();
     try {
-      return entries.size();
+      // Checked under the lock that evicts, so that a tracked reference holds its metadata: a reader that loses a race
+      // with an eviction doesn't take a slot for a reference that has nothing in heap.
+      if (ref.tracked || !ref.isLoaded()) {
+        return;
+      }
+      ref.referenced = false;
+      ref.tracked = true;
+      if (size < maxEntries) {
+        if (size == clock.length) {
+          clock = Arrays.copyOf(clock, (int) Math.min(maxEntries, Math.max(INITIAL_CAPACITY, 2L * clock.length)));
+        }
+        clock[size] = ref;
+        size = size + 1;
+        return;
+      }
+      clock[evictOne()] = ref;
     } finally {
       lock.unlock();
     }
   }
 
   /**
-   * Record that the metadata of a reference was read, and evict the references that have not been read for longest
-   * until the cache is within its bound. A reference that is pinned is kept and stops being a candidate.
+   * Sweep the clock from the hand for a reference that was not read since the hand last passed it, sparing the ones
+   * that were, and evict it. Ends within two turns, since a turn unmarks every reference it spares.
    *
-   * @param ref the reference whose metadata is in heap.
+   * @return the slot of the evicted reference, with the hand past it.
    */
-  public void recordRead(ObjectMetadataRef ref) {
-    if (maxEntries == Integer.MAX_VALUE) {
-      return;
-    }
-    List<ObjectMetadataRef> candidates;
-    lock.lock();
-    try {
-      entries.put(ref, Boolean.TRUE);
-      int excess = entries.size() - maxEntries;
-      if (excess <= 0) {
-        return;
+  private int evictOne() {
+    while (true) {
+      int slot = hand;
+      hand = slot + 1 == size ? 0 : slot + 1;
+      ObjectMetadataRef candidate = clock[slot];
+      if (candidate.referenced) {
+        candidate.referenced = false;
+        continue;
       }
-      candidates = new ArrayList<>(excess);
-      for (Map.Entry<ObjectMetadataRef, Boolean> entry : entries.entrySet()) {
-        if (candidates.size() == excess) {
-          break;
-        }
-        candidates.add(entry.getKey());
-      }
-      // Dropped from the map here, so that the lock is held for the map alone and never while a reference is evicted.
-      candidates.forEach(entries::remove);
-    } finally {
-      lock.unlock();
+      // A pinned reference keeps its metadata and is simply no longer tracked: it is tracked again when it is written,
+      // or read. Sparing it instead would let the references of a change that was rolled back, which stay pinned and
+      // are never read again, fill the clock and leave it unable to evict anything.
+      candidate.evict();
+      candidate.tracked = false;
+      return slot;
     }
-
-    // A pinned reference keeps its metadata and is simply no longer tracked: it is tracked again the next time it is
-    // read. Keeping it here instead would let the references of a change that was rolled back, which stay pinned and
-    // are never read again, grow the map without bound and leave it unable to evict anything.
-    candidates.forEach(ObjectMetadataRef::evict);
   }
 
   /**
@@ -146,7 +189,12 @@ public final class ObjectMetadataCache {
   public void clear() {
     lock.lock();
     try {
-      entries.clear();
+      for (int i = 0; i < size; i++) {
+        clock[i].tracked = false;
+      }
+      clock = new ObjectMetadataRef[0];
+      size = 0;
+      hand = 0;
     } finally {
       lock.unlock();
     }
