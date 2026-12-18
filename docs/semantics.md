@@ -1039,7 +1039,9 @@ it is made: by a client of the HTTP API, or by the application itself through `l
 `getS3Manager().objectService().putObject(...)`. The buckets of `buckets(...)` / `AWS_BUCKETS` fire
 `BUCKET_CREATED` too. A change is only delivered once it is persisted and the lock of its bucket is released,
 so a listener never hears of a change that was rejected or failed, and may call LocalS3 again. A `reset()` doesn't
-fire changes for the data it drops.
+fire changes for the data it drops. The changes of what it creates again, the default buckets and the objects of the
+seeders, are delivered once the reset is complete, so a listener that calls the service, over HTTP too, finds it reset
+rather than waiting for it.
 
 By default a listener runs on the thread that made the change, before the operation returns, so the time it takes
 counts toward the latency of the request; a listener that takes longer than 1 second there is logged once as a `WARN`.

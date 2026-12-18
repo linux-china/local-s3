@@ -35,7 +35,8 @@ import org.slf4j.LoggerFactory;
  * <p>The requests of a connection are handled one at a time, in order, and the channel stops reading while one is in
  * flight, so further bodies don't pile up; a slow request only holds up its own connection. A request is counted in
  * {@linkplain InFlightRequests} until its response is written, which a shutdown waits for, and then handed to the
- * {@linkplain RequestRecorder} with the operation the router named ({@linkplain OperationHandler}).
+ * {@linkplain RequestRecorder} with the operation the router named ({@linkplain OperationHandler}). The
+ * {@linkplain RequestGate} decides when a routed request is handled.
  */
 public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
 
@@ -50,6 +51,8 @@ public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
   private final RequestRecorder requestRecorder;
 
   private final FaultInjector faultInjector;
+
+  private final RequestGate requestGate;
 
   /**
    * Requests received, e.g. pipelined, while another request of the connection is in flight. Only accessed on the
@@ -116,11 +119,29 @@ public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
    */
   public LocalS3HttpMessageHandler(Router router, Executor executor, InFlightRequests inFlightRequests,
                                    RequestRecorder requestRecorder, FaultInjector faultInjector) {
+    this(router, executor, inFlightRequests, requestRecorder, faultInjector, RequestGate.OPEN);
+  }
+
+  /**
+   * Create a handler.
+   *
+   * @param router           routes requests to handlers.
+   * @param executor         runs the handlers of the requests, shared by all connections.
+   * @param inFlightRequests counts the requests in flight, shared by all connections.
+   * @param requestRecorder  receives the requests once their responses are written, shared by all connections.
+   * @param faultInjector    decides which requests fail on purpose, shared by all connections.
+   * @param requestGate      lets the requests be handled, e.g. not while the service is reset, shared by all
+   *                         connections.
+   */
+  public LocalS3HttpMessageHandler(Router router, Executor executor, InFlightRequests inFlightRequests,
+                                   RequestRecorder requestRecorder, FaultInjector faultInjector,
+                                   RequestGate requestGate) {
     this.router = router;
     this.executor = Objects.requireNonNull(executor);
     this.inFlightRequests = Objects.requireNonNull(inFlightRequests);
     this.requestRecorder = Objects.requireNonNull(requestRecorder);
     this.faultInjector = Objects.requireNonNull(faultInjector);
+    this.requestGate = Objects.requireNonNull(requestGate);
   }
 
   @Override
@@ -202,9 +223,13 @@ public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
       // Bound to this thread while the request is routed and handled, where the router and the controllers read it.
       Handled handled = received.handle(() -> {
         RouterHttpRequestHandler handler = router.match(request);
-        routed[0] = OperationHandler.operationOf(handler);
-        FaultInjector.Injection injection = faultInjector.inject(routed[0], request);
-        return new Handled(routed[0], handle(request, handler, injection), injection);
+        String matched = OperationHandler.operationOf(handler);
+        routed[0] = matched;
+        // Within the gate, so that the faults that a reset removes aren't injected into a request that waits for it.
+        return requestGate.pass(matched, () -> {
+          FaultInjector.Injection injection = faultInjector.inject(matched, request);
+          return new Handled(matched, handle(request, handler, injection), injection);
+        });
       });
       operation = handled.operation();
       response = handled.response();

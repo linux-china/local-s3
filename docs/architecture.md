@@ -109,6 +109,12 @@ visible where the operation is implemented.
   read lock must not call one that changes the bucket.
 + **Exclusive operations.** Around every bucket lock, an operation holds a service-wide lock for reading.
   `exclusive(...)`, e.g. `reset()`, takes it for writing: it waits for the operations in progress and holds off new ones.
++ **A reset holds off the requests.** Each manager has its own service-wide lock, and `LocalS3#reset()` resets four
+  managers one after the other, then creates the default buckets, the Iceberg warehouse and the seeded objects again.
+  So `LocalS3` has one more lock around all of that: every request of its server holds it for reading while it is
+  routed and handled (`RequestGate`), and the reset holds it for writing. The reset request `POST /_admin/reset` holds
+  nothing, since it takes the lock itself. The changes that the reset makes are delivered once it releases the lock,
+  so a listener that calls the service over HTTP doesn't wait for the reset that waits for it.
 
 ### Why a bucket lock, and not a lock per key
 

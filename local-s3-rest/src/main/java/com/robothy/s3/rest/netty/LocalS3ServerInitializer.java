@@ -54,6 +54,8 @@ public class LocalS3ServerInitializer extends ChannelInitializer<SocketChannel> 
 
     private final FaultInjector faultInjector;
 
+    private final RequestGate requestGate;
+
     /**
      * Creates the writers of the large request bodies that are received into the heap for the storage; {@code null} to
      * buffer them in files.
@@ -134,7 +136,23 @@ public class LocalS3ServerInitializer extends ChannelInitializer<SocketChannel> 
                                     RequestRecorder requestRecorder,
                                     @Nullable LongFunction<Optional<HeapContent.Writer>> heapBodyWriters,
                                     @Nullable EventExecutorGroup chunkedWriterGroup, FaultInjector faultInjector) {
+        this(config, executor, router, xmlMapper, requestBodyFileDirectory, inFlightRequests, requestRecorder,
+                heapBodyWriters, chunkedWriterGroup, faultInjector, RequestGate.OPEN);
+    }
+
+    /**
+     * Create a channel initializer whose connections handle a request once {@code requestGate} lets it through, e.g.
+     * not while the service is reset; see {@linkplain #LocalS3ServerInitializer(LocalS3Config, Executor, Router,
+     * XmlMapper, Path, InFlightRequests, RequestRecorder, LongFunction, EventExecutorGroup)}.
+     */
+    public LocalS3ServerInitializer(LocalS3Config config, Executor executor, Router router, XmlMapper xmlMapper,
+                                    @Nullable Path requestBodyFileDirectory, InFlightRequests inFlightRequests,
+                                    RequestRecorder requestRecorder,
+                                    @Nullable LongFunction<Optional<HeapContent.Writer>> heapBodyWriters,
+                                    @Nullable EventExecutorGroup chunkedWriterGroup, FaultInjector faultInjector,
+                                    RequestGate requestGate) {
         this.faultInjector = Objects.requireNonNull(faultInjector);
+        this.requestGate = Objects.requireNonNull(requestGate);
         this.config = Objects.requireNonNull(config);
         this.executor = Objects.requireNonNull(executor);
         this.router = Objects.requireNonNull(router);
@@ -182,7 +200,7 @@ public class LocalS3ServerInitializer extends ChannelInitializer<SocketChannel> 
                         heapBodyWriters))
                 .addLast("local-s3-response-encoder", new LocalS3HttpResponseEncoder())
                 .addLast("local-s3-message-handler", new LocalS3HttpMessageHandler(router, executor, inFlightRequests,
-                        requestRecorder, faultInjector));
+                        requestRecorder, faultInjector, requestGate));
     }
 
     /**

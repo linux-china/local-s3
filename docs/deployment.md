@@ -796,8 +796,12 @@ that credentials scoped to a table can't reset the service; temporary credential
 the key pair of the service.
 
 Resetting a service between the tests that share it is much quicker than restarting it. The requests in progress
-are finished first, and the requests that arrive meanwhile wait for the reset. An embedded service is reset with
-`LocalS3#reset()`, and its statistics are read with `LocalS3#statistics()`.
+are finished first, and the requests that arrive meanwhile wait for the whole reset: the buckets, the vector buckets,
+the table buckets and the Iceberg catalog are replaced, and the default buckets, the Iceberg warehouse and the seeders
+are created again, before any of those requests is handled. So no request sees a service that is half reset, e.g. an
+Iceberg table whose metadata file is already gone, or a seeded object that isn't there yet. The calls that an embedded
+application makes through `LocalS3#getS3Manager()` don't wait for a reset in the same way. An embedded service is
+reset with `LocalS3#reset()`, and its statistics are read with `LocalS3#statistics()`.
 
 ```shell
 curl -s http://localhost:29090/_admin/stats

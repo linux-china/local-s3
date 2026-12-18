@@ -8,7 +8,8 @@ import java.util.function.Supplier;
 
 /**
  * The lock of a whole LocalS3 service: held shared by every operation of a bucket, and exclusively by an operation
- * that concerns every bucket at once, e.g. a reset of the service.
+ * that concerns every bucket at once, e.g. a reset of the service. The service holds one for its requests too, which a
+ * reset of all its managers takes exclusively.
  *
  * <p>Exclusive operations are rare, so the shared side is made cheap: a thread counts itself in one of several
  * counters, padded apart from each other, rather than in the single state of a read-write lock that every request
@@ -75,8 +76,8 @@ public final class ServiceLock {
   /**
    * Run an operation that concerns every bucket, once no operation of a bucket runs, and while none starts.
    *
-   * @throws IllegalStateException if the current thread runs an operation of a bucket outside an exclusive operation,
-   *     which would wait for itself.
+   * @throws IllegalStateException if the current thread runs a shared operation, e.g. of a bucket, outside an
+   *     exclusive operation, which would wait for itself.
    */
   public <T> T exclusive(Supplier<T> operation) {
     // Checked first: the shared operations within an exclusive one aren't counted, so nothing waits for them.
@@ -84,7 +85,8 @@ public final class ServiceLock {
       return operation.get();
     }
     if (holders.get().depth > 0) {
-      throw new IllegalStateException("An exclusive operation can't run within an operation of a bucket.");
+      throw new IllegalStateException("An exclusive operation, e.g. a reset, can't run within a shared one, e.g. an "
+          + "operation of a bucket or a request of the service, which it would wait for.");
     }
     exclusiveLock.lock();
     try {

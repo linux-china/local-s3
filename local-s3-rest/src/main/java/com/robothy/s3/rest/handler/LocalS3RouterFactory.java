@@ -86,6 +86,11 @@ public class LocalS3RouterFactory {
       ConsoleController.OPERATIONS.stream()).collect(Collectors.toUnmodifiableSet());
 
   /**
+   * The operation of {@code POST /_admin/reset}, whose request runs the reset that the other requests wait for.
+   */
+  public static final String RESET_OPERATION = AdminController.RESET_OPERATION;
+
+  /**
    * How long the temporary credentials of the credentials route of an Iceberg table are valid for: the default of
    * {@code AssumeRole}. The {@code S3FileIO} of Iceberg takes new ones five minutes before they expire.
    */

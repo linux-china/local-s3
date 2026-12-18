@@ -11,6 +11,7 @@ import com.robothy.s3.core.s3tables.S3TablesArn;
 import com.robothy.s3.core.service.manager.iceberg.LocalS3IcebergManager;
 import com.robothy.s3.core.service.manager.s3tables.LocalS3TablesManager;
 import com.robothy.s3.core.service.manager.vectors.LocalS3VectorsManager;
+import com.robothy.s3.core.service.locks.ServiceLock;
 import com.robothy.s3.rest.admin.LocalS3Admin;
 import com.robothy.s3.rest.handler.iceberg.IcebergClientConfig;
 import com.robothy.s3.rest.admin.RequestStatistics;
@@ -20,6 +21,7 @@ import com.robothy.s3.rest.bootstrap.LocalS3Mode;
 import com.robothy.s3.rest.handler.AwsSignatureV4Presigner;
 import com.robothy.s3.rest.handler.LocalS3RouterFactory;
 import com.robothy.s3.rest.netty.LocalS3HttpRequestDecoder;
+import com.robothy.s3.rest.netty.RequestGate;
 import com.robothy.s3.rest.netty.RequestRecorder;
 import com.robothy.s3.rest.service.BucketNameValidator;
 import com.robothy.s3.rest.service.ServiceFactory;
@@ -38,6 +40,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongFunction;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
@@ -104,6 +107,13 @@ public class LocalS3 implements AutoCloseable {
 
     // Kept across restarts, like the configuration; a reset removes them.
     private final Faults faults = new Faults();
+
+    /**
+     * Held for reading by the requests of the server, and for writing by a reset, see
+     * {@code docs/architecture.md#locks}: each manager holds off its own operations while it resets, but nothing would
+     * hold a request off between the managers, or before the default buckets and the seeders are applied again.
+     */
+    private final ServiceLock resetLock = new ServiceLock();
 
     private Thread shutdownHook;
 
@@ -216,7 +226,7 @@ public class LocalS3 implements AutoCloseable {
         this.server = NettyServer.start(config,
                 LocalS3RouterFactory.create(serviceFactory, config.accessKeyId(), config.secretAccessKey()),
                 serviceFactory.getInstance(XmlMapper.class), requestBodyFileDirectory, recorder(requestStatistics),
-                heapBodyWriters(), faults);
+                heapBodyWriters(), faults, requestGate());
         // The actual port, in case a random one was requested.
         this.port = server.port();
         if (config.tlsEnabled() && config.plainHttpAccepted()) {
@@ -324,6 +334,25 @@ public class LocalS3 implements AutoCloseable {
         return (request, operation, status, requestId, durationNanos) -> {
             statistics.record(request, operation, status, requestId, durationNanos);
             configured.record(request, operation, status, requestId, durationNanos);
+        };
+    }
+
+    /**
+     * The gate of the requests of the server, which holds them off while the service is reset.
+     *
+     * @return the gate; open for a {@code PERSISTENCE} service, which is never reset.
+     */
+    private RequestGate requestGate() {
+        if (config.mode() != LocalS3Mode.IN_MEMORY) {
+            return RequestGate.OPEN;
+        }
+        return new RequestGate() {
+            @Override
+            public <T> T pass(String operation, Supplier<T> handling) {
+                // The reset request takes the lock for writing itself, which it would wait for if it held it.
+                return LocalS3RouterFactory.RESET_OPERATION.equals(operation) ? handling.get()
+                        : resetLock.shared(handling);
+            }
         };
     }
 
@@ -557,12 +586,16 @@ public class LocalS3 implements AutoCloseable {
      * initial data of the data path, if any, is loaded again, and the {@linkplain LocalS3Config#buckets() default buckets}, versioned ones included, are
      * created again. The requests recorded for {@code GET /_admin/stats} are forgotten too.
      *
-     * <p>The requests in progress are finished first, and the requests that arrive meanwhile wait for the reset. The
-     * same reset is requested with {@code POST /_admin/reset}.
+     * <p>The requests in progress are finished first, and the requests that arrive meanwhile wait for the whole reset,
+     * the default buckets and the seeders included, so that none of them sees the service half reset. The changes that
+     * the reset makes, e.g. the default buckets created again, are delivered to the change listeners once it is done.
+     * The same reset is requested with {@code POST /_admin/reset}.
      *
      * @throws UnsupportedOperationException if the service is in {@code PERSISTENCE} mode, whose data a reset would
      *     delete from its data path.
-     * @throws IllegalStateException if the service has never been started.
+     * @throws IllegalStateException if the service has never been started, or if the current thread handles a request
+     *     of the service, e.g. a change listener that runs on the thread of the request, as the reset would wait for
+     *     it.
      */
     public void reset() {
         if (config.mode() != LocalS3Mode.IN_MEMORY) {
@@ -571,6 +604,16 @@ public class LocalS3 implements AutoCloseable {
         }
         // Not synchronized: a reset requested through the service would wait for a shutdown that waits for it.
         LocalS3Manager objects = getS3Manager();
+        // The changes are delivered once the lock is released: a listener that runs on this thread and calls the
+        // service over HTTP would otherwise wait for the reset, which waits for the listener.
+        objects.bucketService().deliverChangesAfter(() -> resetLock.exclusive(() -> {
+            resetData(objects);
+            return null;
+        }));
+        log.info("LocalS3 was reset.");
+    }
+
+    private void resetData(LocalS3Manager objects) {
         objects.reset();
         localS3VectorsManager.reset();
         if (localS3IcebergManager != null) {
@@ -591,7 +634,6 @@ public class LocalS3 implements AutoCloseable {
             statistics.clear();
         }
         faults.clear();
-        log.info("LocalS3 was reset.");
     }
 
     /**

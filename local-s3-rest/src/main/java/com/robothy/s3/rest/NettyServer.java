@@ -3,6 +3,7 @@ package com.robothy.s3.rest;
 import com.robothy.netty.router.Router;
 import com.robothy.s3.core.storage.HeapContent;
 import com.robothy.s3.rest.netty.FaultInjector;
+import com.robothy.s3.rest.netty.RequestGate;
 import com.robothy.s3.rest.netty.InFlightRequests;
 import com.robothy.s3.rest.netty.RequestRecorder;
 import com.robothy.s3.rest.netty.LocalS3ServerInitializer;
@@ -98,16 +99,17 @@ final class NettyServer {
      *                                 received into the heap for the storage; {@code null} to buffer large bodies in
      *                                 files.
      * @param faultInjector            decides which requests fail on purpose.
+     * @param requestGate              lets the requests be handled, e.g. not while the service is reset.
      * @return the started server.
      */
     static NettyServer start(LocalS3Config config, Router router, XmlMapper xmlMapper,
                              Path requestBodyFileDirectory, RequestRecorder requestRecorder,
                              LongFunction<Optional<HeapContent.Writer>> heapBodyWriters,
-                             FaultInjector faultInjector) {
+                             FaultInjector faultInjector, RequestGate requestGate) {
         NettyServer server = new NettyServer(config);
         try {
             server.bind(config.port(), router, xmlMapper, requestBodyFileDirectory, requestRecorder, heapBodyWriters,
-                    faultInjector);
+                    faultInjector, requestGate);
         } catch (Throwable e) {
             server.stop();
             throw e;
@@ -117,7 +119,7 @@ final class NettyServer {
 
     private void bind(int port, Router router, XmlMapper xmlMapper, Path requestBodyFileDirectory,
                       RequestRecorder requestRecorder, LongFunction<Optional<HeapContent.Writer>> heapBodyWriters,
-                      FaultInjector faultInjector) {
+                      FaultInjector faultInjector, RequestGate requestGate) {
         this.parentGroup = new NioEventLoopGroup(config.nettyParentEventGroupThreadNum(),
                 new NamingThreadFactory("locals3-parent-event-group", config.daemonThreads()));
         this.childGroup = new NioEventLoopGroup(config.nettyChildEventGroupThreadNum(),
@@ -138,7 +140,7 @@ final class NettyServer {
                     .option(ChannelOption.SO_REUSEADDR, !PlatformDependent.isWindows())
                     .childHandler(new LocalS3ServerInitializer(config, executor, router, xmlMapper,
                             requestBodyFileDirectory, inFlightRequests, requestRecorder, heapBodyWriters,
-                            chunkedWriterGroup, faultInjector))
+                            chunkedWriterGroup, faultInjector, requestGate))
                     .bind(config.bindHost(), port)
                     .sync()
                     .channel();
