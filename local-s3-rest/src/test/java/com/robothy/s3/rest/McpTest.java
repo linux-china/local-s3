@@ -122,6 +122,10 @@ class McpTest {
       JsonNode invalid = call(localS3, "put_object", Map.of("bucket", "artifacts", "key", "a.txt"));
       assertTrue(invalid.get("isError").asBoolean());
       assertTrue(invalid.at("/content/0/text").asString().contains("content"));
+      // 2^32 + 5 would be 5 as an int, which is in range.
+      JsonNode tooMany = call(localS3, "list_objects", Map.of("bucket", "artifacts", "max_keys", 4294967301L));
+      assertTrue(tooMany.get("isError").asBoolean(), tooMany.toString());
+      assertTrue(tooMany.at("/content/0/text").asString().contains("max_keys"), tooMany.toString());
     } finally {
       localS3.shutdown();
     }

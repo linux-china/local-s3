@@ -392,12 +392,12 @@ class McpController implements RouterHttpRequestHandler {
     String bucket = required(arguments, "bucket");
     String prefix = optional(arguments, "prefix");
     String delimiter = arguments.has("delimiter") ? arguments.path("delimiter").asString("") : "/";
-    int maxKeys = (int) number(arguments, "max_keys", DEFAULT_LIST_KEYS);
+    long maxKeys = number(arguments, "max_keys", DEFAULT_LIST_KEYS);
     if (maxKeys < 1 || maxKeys > MAX_LIST_KEYS) {
       throw new IllegalArgumentException("max_keys must be between 1 and " + MAX_LIST_KEYS + ".");
     }
     ListObjectsV2Ans listing = objectService.listObjectsV2(bucket, optional(arguments, "continuation_token"),
-        delimiter.isEmpty() ? null : delimiter, null, false, maxKeys, prefix, null);
+        delimiter.isEmpty() ? null : delimiter, null, false, (int) maxKeys, prefix, null);
 
     List<Map<String, Object>> objects = listing.getObjects().stream()
         .map(object -> ordered(

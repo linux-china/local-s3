@@ -182,7 +182,7 @@ Every variable of the table below is also an option of the [executable jar](#exe
 `LOCAL_S3_PORT` is `--port`, `LOCAL_S3_WEBSITE_ALL_BUCKETS` is `--website-all-buckets`, `AWS_BUCKETS` is `--buckets`
 (or `--bucket`, repeated), and `LOCAL_S3_ACCESS_KEY_ID` and `LOCAL_S3_SECRET_ACCESS_KEY` are `--access-key` and `--secret-key`.
 The exceptions are the cache limits, which are read when a cache is created rather than applied to a service, and the
-logging variables, which the logging configuration of the jar and the image reads; they are set by a variable alone. A container is configured by the variables; `java -jar s3.jar --help` prints the options.
+logging variables, which the logging configuration of the jar and the image reads; they are set by a variable alone. A container is configured by the variables; `java -jar s3.jar --help` prints the options. A boolean variable is `true` or `false`, in any case; any other value, such as `1`, `yes` or a misspelt `ture`, fails the startup with the name of the variable, like an invalid port does, rather than turning the option off.
 
 | Variable | Default | Description |
 |---|---|---|

@@ -1,7 +1,10 @@
 package com.robothy.s3.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.robothy.s3.rest.bootstrap.LocalS3Mode;
 import java.net.URI;
@@ -85,6 +88,21 @@ class FeaturesTest {
         LocalS3Environment.LOCAL_S3_FEATURES_MCP, "true");
     LocalS3Config config = LocalS3.builder().fromEnvironment(variables::get).buildConfig();
     assertEquals(new LocalS3Features(false, true, false, true, true, true), config.features());
+  }
+
+  @Test
+  void aBooleanVariableIsTrueOrFalseAndNothingElse() {
+    Map<String, String> upperCase = Map.of(LocalS3Environment.LOCAL_S3_FEATURES_MCP, " TRUE ",
+        LocalS3Environment.LOCAL_S3_FEATURES_KMS, "False");
+    LocalS3Features features = LocalS3.builder().fromEnvironment(upperCase::get).buildConfig().features();
+    assertTrue(features.mcp());
+    assertFalse(features.kms());
+    for (String value : List.of("1", "yes", "ture", "0")) {
+      Map<String, String> variables = Map.of(LocalS3Environment.LOCAL_S3_ICEBERG_CATALOG, value);
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> LocalS3.builder().fromEnvironment(variables::get), value);
+      assertTrue(e.getMessage().contains(LocalS3Environment.LOCAL_S3_ICEBERG_CATALOG), e.getMessage());
+    }
   }
 
   /**

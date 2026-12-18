@@ -290,12 +290,12 @@ public final class LocalS3Environment {
         .ifPresent(bytes -> builder.storage(storage -> storage.maxInMemoryBytes(parseMaxInMemoryBytes(bytes))));
     variable(variables, LOCAL_S3_LIFECYCLE_INTERVAL)
         .ifPresent(interval -> builder.lifecycle(lifecycle -> lifecycle.applyEvery(parseLifecycleInterval(interval))));
-    variable(variables, LOCAL_S3_VIRTUAL_THREADS)
-        .ifPresent(virtual -> builder.netty(netty -> netty.virtualThreads(Boolean.parseBoolean(virtual))));
-    variable(variables, LOCAL_S3_COMPOSITE_MULTIPART_ETAGS)
-        .ifPresent(composite -> builder.s3Api(s3 -> s3.compositeMultipartEtags(Boolean.parseBoolean(composite))));
-    variable(variables, LOCAL_S3_ACCEPT_CHUNKED_UPLOADS)
-        .ifPresent(accept -> builder.s3Api(s3 -> s3.acceptChunkedUploads(Boolean.parseBoolean(accept))));
+    flag(variables, LOCAL_S3_VIRTUAL_THREADS)
+        .ifPresent(virtual -> builder.netty(netty -> netty.virtualThreads(virtual)));
+    flag(variables, LOCAL_S3_COMPOSITE_MULTIPART_ETAGS)
+        .ifPresent(composite -> builder.s3Api(s3 -> s3.compositeMultipartEtags(composite)));
+    flag(variables, LOCAL_S3_ACCEPT_CHUNKED_UPLOADS)
+        .ifPresent(accept -> builder.s3Api(s3 -> s3.acceptChunkedUploads(accept)));
     variable(variables, LOCAL_S3_ALLOWED_CLOCK_SKEW)
         .ifPresent(skew -> builder.s3Api(s3 -> s3.allowedClockSkew(parseDuration(skew, LOCAL_S3_ALLOWED_CLOCK_SKEW,
             "e.g. 15m, 1h or PT1H, or 0 to turn the time check off"))));
@@ -303,25 +303,25 @@ public final class LocalS3Environment {
         .ifPresent(domains -> builder.s3Api(s3 -> s3.virtualHostDomains(domains.split(","))));
     variable(variables, AWS_BUCKETS).ifPresent(names -> builder.buckets(names.split(",")));
     // The warehouse is applied after the switch, so that setting both turns the catalog on with that warehouse.
-    variable(variables, LOCAL_S3_ICEBERG_CATALOG)
-        .ifPresent(enabled -> builder.icebergCatalog(Boolean.parseBoolean(enabled)));
+    flag(variables, LOCAL_S3_ICEBERG_CATALOG)
+        .ifPresent(enabled -> builder.icebergCatalog(enabled));
     variable(variables, LOCAL_S3_ICEBERG_WAREHOUSE)
         .ifPresent(warehouse -> builder.icebergCatalog(iceberg -> iceberg.warehouse(warehouse)));
-    variable(variables, LOCAL_S3_FEATURES_VECTOR)
-        .ifPresent(enabled -> builder.features(features -> features.vector(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_FEATURES_S3_TABLES)
-        .ifPresent(enabled -> builder.features(features -> features.s3Tables(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_FEATURES_KMS)
-        .ifPresent(enabled -> builder.features(features -> features.kms(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_FEATURES_STS)
-        .ifPresent(enabled -> builder.features(features -> features.sts(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_FEATURES_CONSOLE)
-        .ifPresent(enabled -> builder.features(features -> features.console(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_FEATURES_MCP)
-        .ifPresent(enabled -> builder.features(features -> features.mcp(Boolean.parseBoolean(enabled))));
-    variable(variables, LOCAL_S3_WEBSITE).ifPresent(enabled -> builder.website(Boolean.parseBoolean(enabled)));
-    variable(variables, LOCAL_S3_WEBSITE_ALL_BUCKETS)
-        .ifPresent(allBuckets -> builder.website(website -> website.allBuckets(Boolean.parseBoolean(allBuckets))));
+    flag(variables, LOCAL_S3_FEATURES_VECTOR)
+        .ifPresent(enabled -> builder.features(features -> features.vector(enabled)));
+    flag(variables, LOCAL_S3_FEATURES_S3_TABLES)
+        .ifPresent(enabled -> builder.features(features -> features.s3Tables(enabled)));
+    flag(variables, LOCAL_S3_FEATURES_KMS)
+        .ifPresent(enabled -> builder.features(features -> features.kms(enabled)));
+    flag(variables, LOCAL_S3_FEATURES_STS)
+        .ifPresent(enabled -> builder.features(features -> features.sts(enabled)));
+    flag(variables, LOCAL_S3_FEATURES_CONSOLE)
+        .ifPresent(enabled -> builder.features(features -> features.console(enabled)));
+    flag(variables, LOCAL_S3_FEATURES_MCP)
+        .ifPresent(enabled -> builder.features(features -> features.mcp(enabled)));
+    flag(variables, LOCAL_S3_WEBSITE).ifPresent(enabled -> builder.website(enabled));
+    flag(variables, LOCAL_S3_WEBSITE_ALL_BUCKETS)
+        .ifPresent(allBuckets -> builder.website(website -> website.allBuckets(allBuckets)));
     variable(variables, LOCAL_S3_WEBSITE_INDEX_DOCUMENT)
         .ifPresent(indexDocument -> builder.website(website -> website.indexDocument(indexDocument)));
     variable(variables, LOCAL_S3_WEBSITE_ERROR_DOCUMENT)
@@ -354,8 +354,8 @@ public final class LocalS3Environment {
     } else if (selfSigned != null) {
       builder.tls(selfSigned);
     }
-    variable(variables, LOCAL_S3_TLS_REQUIRED)
-        .ifPresent(required -> builder.tls(tls -> tls.required(Boolean.parseBoolean(required))));
+    flag(variables, LOCAL_S3_TLS_REQUIRED)
+        .ifPresent(required -> builder.tls(tls -> tls.required(required)));
 
     applyCredentials(builder, variables);
   }
@@ -368,8 +368,7 @@ public final class LocalS3Environment {
   private static void applyCredentials(LocalS3Builder builder, UnaryOperator<String> variables) {
     String idVariable = LOCAL_S3_ACCESS_KEY_ID;
     String secretVariable = LOCAL_S3_SECRET_ACCESS_KEY;
-    boolean fromAwsEnv = variable(variables, LOCAL_S3_CREDENTIALS_FROM_AWS_ENV).map(Boolean::parseBoolean)
-        .orElse(false);
+    boolean fromAwsEnv = flag(variables, LOCAL_S3_CREDENTIALS_FROM_AWS_ENV).orElse(false);
     if (variable(variables, LOCAL_S3_ACCESS_KEY_ID).isEmpty() && variable(variables, LOCAL_S3_SECRET_ACCESS_KEY).isEmpty()) {
       if (fromAwsEnv) {
         idVariable = AWS_ACCESS_KEY_ID;
@@ -406,9 +405,6 @@ public final class LocalS3Environment {
     return accessKeyId.substring(0, 4) + "****" + accessKeyId.substring(accessKeyId.length() - 4);
   }
 
-  /**
-   * The value of a variable, trimmed; empty if it isn't set or is blank.
-   */
   private static PersistencePolicy parsePersistencePolicy(String policyName) {
     try {
       return PersistencePolicy.valueOf(policyName.trim().toUpperCase(Locale.ROOT));
@@ -439,10 +435,28 @@ public final class LocalS3Environment {
     }
   }
 
+  /**
+   * The value of a variable, trimmed; empty if it isn't set or is blank.
+   */
   private static Optional<String> variable(UnaryOperator<String> variables, String name) {
     return Optional.ofNullable(variables.apply(name))
         .map(String::trim)
         .filter(value -> !value.isEmpty());
+  }
+
+  // Boolean.parseBoolean reads 1, yes or a misspelt true as false without a word, turning a feature off silently.
+  private static Optional<Boolean> flag(UnaryOperator<String> variables, String name) {
+    return variable(variables, name).map(value -> parseBoolean(name, value));
+  }
+
+  private static boolean parseBoolean(String name, String value) {
+    if ("true".equalsIgnoreCase(value)) {
+      return true;
+    }
+    if ("false".equalsIgnoreCase(value)) {
+      return false;
+    }
+    throw new IllegalArgumentException("\"" + value + "\" is not a valid " + name + "; expected true or false.");
   }
 
   private static LocalS3Mode parseMode(String modeName) {
