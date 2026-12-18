@@ -95,6 +95,13 @@ dependencies {
     boot3TestRuntimeOnly(libs.logbackClassic)
 }
 
+tasks.named('test') {
+    // While local-s3.features.vector is off, Spring Cloud AWS defines an S3VectorsClient of its own, whose builder needs
+    // a region. Fixed, so that the tests that run whole applications don't depend on the AWS configuration of the
+    // machine: the AWS SDK reads the system property before AWS_REGION and the profile.
+    systemProperty 'aws.region', 'us-east-1'
+}
+
 tasks.register('boot3Test', Test) {
     description = 'Runs the starter against Spring Boot 3, to check that one artifact serves Boot 3 and Boot 4.'
     group = 'verification'

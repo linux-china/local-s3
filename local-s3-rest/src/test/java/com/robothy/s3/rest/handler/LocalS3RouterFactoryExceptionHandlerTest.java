@@ -32,10 +32,12 @@ class LocalS3RouterFactoryExceptionHandlerTest {
       LocalS3RouterFactory.create(Mockito.mock(ServiceFactory.class, Mockito.RETURNS_MOCKS), null, null);
 
   /**
-   * The {@code RequestId} of an error body, which {@linkplain #bodyWithoutTheRequestId} cuts out before the body
-   * is searched for what an exception might have revealed.
+   * The random IDs of an error body, which {@linkplain #bodyWithoutItsIds} cuts out before the body is searched for
+   * what an exception might have revealed.
    */
   private static final Pattern REQUEST_ID = Pattern.compile("<RequestId>[^<]*</RequestId>");
+
+  private static final Pattern HOST_ID = Pattern.compile("<HostId>[^<]*</HostId>");
 
   private static StreamingRouterHttpResponse handle(Throwable exception) {
     RouterHttpRequest request = RouterHttpRequest.builder().method(HttpMethod.PUT).path("/bucket/key").build();
@@ -45,16 +47,18 @@ class LocalS3RouterFactoryExceptionHandlerTest {
   }
 
   /**
-   * The body of an error response without its {@code RequestId}, so that a test can search the whole document
-   * for what an exception would have revealed. The ID is 16 random characters of {@code 0-9A-Z}, which contain
-   * a given pair of them about once in a hundred responses, e.g. the {@code 42} below; searching a body with
-   * the ID in it therefore fails a build now and then for a leak that never happened.
+   * The body of an error response without its {@code RequestId} and {@code HostId}, so that a test can search the
+   * whole document for what an exception would have revealed. The request ID is 16 random characters of
+   * {@code 0-9A-Z}, which contain a given pair of them about once in a hundred responses, e.g. the {@code 42} below,
+   * and the host ID is 76 random characters of base64, which contain one in about every fifty; searching a body with
+   * the IDs in it therefore fails a build now and then for a leak that never happened.
    */
-  private static String bodyWithoutTheRequestId(StreamingRouterHttpResponse response) {
+  private static String bodyWithoutItsIds(StreamingRouterHttpResponse response) {
     String body = response.getBody().toString(StandardCharsets.UTF_8);
-    // The ID has to be there to be cut out; without this, a renamed element would silently be searched again.
+    // The IDs have to be there to be cut out; without this, a renamed element would silently be searched again.
     assertTrue(REQUEST_ID.matcher(body).find(), body);
-    return REQUEST_ID.matcher(body).replaceAll("");
+    assertTrue(HOST_ID.matcher(body).find(), body);
+    return HOST_ID.matcher(REQUEST_ID.matcher(body).replaceAll("")).replaceAll("");
   }
 
   @Test
@@ -62,7 +66,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(new IllegalArgumentException("Object id='42' not exist."));
 
     assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.getStatus());
-    String body = bodyWithoutTheRequestId(response);
+    String body = bodyWithoutItsIds(response);
     assertTrue(body.contains("<Code>InternalError</Code>"), body);
     assertFalse(body.contains("42"), body);
   }
@@ -72,7 +76,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(readFailure("garbage"));
 
     assertEquals(HttpResponseStatus.BAD_REQUEST, response.getStatus());
-    String body = bodyWithoutTheRequestId(response);
+    String body = bodyWithoutItsIds(response);
     assertTrue(body.contains("<Code>MalformedXML</Code>"), body);
   }
 
@@ -81,7 +85,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(readFailure("<V><Status>Sideways</Status></V>"));
 
     assertEquals(HttpResponseStatus.BAD_REQUEST, response.getStatus());
-    assertTrue(bodyWithoutTheRequestId(response).contains("<Code>MalformedXML</Code>"));
+    assertTrue(bodyWithoutItsIds(response).contains("<Code>MalformedXML</Code>"));
   }
 
   /**
@@ -93,7 +97,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(new StreamWriteException(null, "Can't write it."));
 
     assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.getStatus());
-    assertTrue(bodyWithoutTheRequestId(response).contains("<Code>InternalError</Code>"));
+    assertTrue(bodyWithoutItsIds(response).contains("<Code>InternalError</Code>"));
   }
 
   /**
@@ -113,7 +117,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(new NumberFormatException("For input string: \"abc\""));
 
     assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.getStatus());
-    String body = bodyWithoutTheRequestId(response);
+    String body = bodyWithoutItsIds(response);
     assertFalse(body.contains("abc"), body);
   }
 
@@ -126,7 +130,7 @@ class LocalS3RouterFactoryExceptionHandlerTest {
     StreamingRouterHttpResponse response = handle(new NoClassDefFoundError("com/example/Missing42"));
 
     assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.getStatus());
-    String body = bodyWithoutTheRequestId(response);
+    String body = bodyWithoutItsIds(response);
     assertTrue(body.contains("<Code>InternalError</Code>"), body);
     assertFalse(body.contains("Missing42"), body);
     assertFalse(body.contains("NoClassDefFoundError"), body);

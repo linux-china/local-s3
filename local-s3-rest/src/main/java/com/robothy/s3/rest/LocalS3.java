@@ -346,12 +346,18 @@ public class LocalS3 implements AutoCloseable {
         if (config.mode() != LocalS3Mode.IN_MEMORY) {
             return RequestGate.OPEN;
         }
+        // The manager of the services that the server routes to, which it keeps while it runs.
+        LocalS3Manager objects = getS3Manager();
         return new RequestGate() {
             @Override
             public <T> T pass(String operation, Supplier<T> handling) {
                 // The reset request takes the lock for writing itself, which it would wait for if it held it.
-                return LocalS3RouterFactory.RESET_OPERATION.equals(operation) ? handling.get()
-                        : resetLock.shared(handling);
+                if (LocalS3RouterFactory.RESET_OPERATION.equals(operation)) {
+                    return handling.get();
+                }
+                // The changes are delivered once the lock is released: a listener that runs on this thread and calls
+                // the service over HTTP would otherwise wait for a pending reset, which waits for this request.
+                return objects.bucketService().deliverChangesAfter(() -> resetLock.shared(handling));
             }
         };
     }
@@ -591,11 +597,13 @@ public class LocalS3 implements AutoCloseable {
      * the reset makes, e.g. the default buckets created again, are delivered to the change listeners once it is done.
      * The same reset is requested with {@code POST /_admin/reset}.
      *
+     * <p>A change listener that runs on the thread of a request doesn't hold the reset off: the changes of a request
+     * are delivered once the request is handled, so the listener may call the service over HTTP, or reset it.
+     *
      * @throws UnsupportedOperationException if the service is in {@code PERSISTENCE} mode, whose data a reset would
      *     delete from its data path.
      * @throws IllegalStateException if the service has never been started, or if the current thread handles a request
-     *     of the service, e.g. a change listener that runs on the thread of the request, as the reset would wait for
-     *     it.
+     *     of the service, as the reset would wait for it.
      */
     public void reset() {
         if (config.mode() != LocalS3Mode.IN_MEMORY) {

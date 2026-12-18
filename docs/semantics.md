@@ -1041,7 +1041,10 @@ it is made: by a client of the HTTP API, or by the application itself through `l
 so a listener never hears of a change that was rejected or failed, and may call LocalS3 again. A `reset()` doesn't
 fire changes for the data it drops. The changes of what it creates again, the default buckets and the objects of the
 seeders, are delivered once the reset is complete, so a listener that calls the service, over HTTP too, finds it reset
-rather than waiting for it.
+rather than waiting for it. Likewise, the changes of a request of an `IN_MEMORY` service are delivered once the request
+no longer holds a reset off, before its response is sent. So a listener that runs on the thread of the request may call
+the service over HTTP, or `reset()` it, while another thread resets it: the call waits for that reset, which doesn't
+wait for the listener.
 
 By default a listener runs on the thread that made the change, before the operation returns, so the time it takes
 counts toward the latency of the request; a listener that takes longer than 1 second there is logged once as a `WARN`.

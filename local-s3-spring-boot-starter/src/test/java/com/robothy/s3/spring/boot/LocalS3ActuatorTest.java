@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.rest.LocalS3;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.health.contributor.Health;
@@ -56,17 +59,25 @@ class LocalS3ActuatorTest {
    */
   @Test
   void theHealthIndicatorClosesItsHttpClientWithTheContext() throws Exception {
-    Thread[] selector = new Thread[1];
+    // The clients of the tests that ran before in this JVM, which some of them leave to the garbage collector, may
+    // still be running: only a selector thread that the context started is the one of the probe.
+    Set<Thread> before = selectorThreads();
+    List<Thread> started = new ArrayList<>();
     runner.run(context -> {
       context.getBean(LocalS3HealthIndicator.class).health();
-      selector[0] = Thread.getAllStackTraces().keySet().stream()
-          .filter(thread -> thread.getName().startsWith("HttpClient-") && thread.getName().endsWith("-SelectorManager"))
-          .filter(thread -> thread.getStackTrace().length > 0)
-          .reduce((first, last) -> last).orElseThrow();
+      selectorThreads().stream().filter(thread -> !before.contains(thread)).forEach(started::add);
     });
 
-    selector[0].join(5_000);
-    assertFalse(selector[0].isAlive(), "The selector thread of the HTTP client of the probe stopped.");
+    assertEquals(1, started.size(), "The probe is the only HTTP client of the context: " + started);
+    Thread selector = started.getFirst();
+    selector.join(5_000);
+    assertFalse(selector.isAlive(), "The selector thread of the HTTP client of the probe stopped.");
+  }
+
+  private static Set<Thread> selectorThreads() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(thread -> thread.getName().startsWith("HttpClient-") && thread.getName().endsWith("-SelectorManager"))
+        .collect(Collectors.toSet());
   }
 
   @Test

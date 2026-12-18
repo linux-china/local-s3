@@ -69,7 +69,8 @@ public interface DeleteObjectService extends LocalS3MetadataApplicable, StorageA
     });
   }
 
-  // The ID that the null version is held by inside LocalS3 is never answered to a client, so it deletes nothing.
+  // A client knows the null version as null only; its internal ID reaches a client only as the NextVersionIdMarker of a
+  // listing, which marks a place rather than a version (docs/semantics.md#versioning), so it deletes nothing.
   private static Optional<VersionedObjectMetadata> versionToDelete(ObjectMetadata objectMetadata, String versionId) {
     if (ObjectMetadata.NULL_VERSION.equals(versionId)) {
       return objectMetadata.getVirtualVersion().flatMap(objectMetadata::getVersionedObjectMetadata);

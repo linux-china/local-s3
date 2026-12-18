@@ -62,9 +62,10 @@ public class VersionedObjectAssertions {
   }
 
   /**
-   * Find the version that a version ID other than {@code "null"} names. The version ID that the null version is held by
-   * inside LocalS3 is never answered to a client, which knows the version as {@code "null"} only, so it names no
-   * version.
+   * Find the version that a version ID other than {@code "null"} names. A client knows the null version as
+   * {@code "null"} only; the ID that it is held by inside LocalS3 reaches a client only as the
+   * {@code NextVersionIdMarker} of a listing, which marks a place rather than a version
+   * ({@code docs/semantics.md#versioning}), so it names no version.
    *
    * @param objectMetadata object metadata.
    * @param versionId the version ID; neither {@code null} nor {@code "null"}.
