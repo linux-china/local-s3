@@ -2,6 +2,7 @@ package com.robothy.s3.test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.jupiter.LocalS3;
@@ -12,6 +13,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.Tag;
 
 public class HeadObjectIntegrationTest {
 
@@ -33,6 +35,22 @@ public class HeadObjectIntegrationTest {
     assertDoesNotThrow(() -> s3Client.headObject(builder -> builder.bucket("my-bucket").key("a.txt")));
     s3Client.deleteObject(builder -> builder.bucket("my-bucket").key("a.txt"));
     assertThrows(NoSuchKeyException.class, () -> s3Client.headObject(builder -> builder.bucket("my-bucket").key("a.txt")));
+  }
+
+  @Test
+  @LocalS3
+  void testHeadObjectAnswersTheTagCount(S3Client s3Client) {
+    s3Client.createBucket(builder -> builder.bucket("tag-bucket"));
+    s3Client.putObject(builder -> builder.bucket("tag-bucket").key("a.txt").tagging("k1=v1&k2=v2&k3=v3"),
+        RequestBody.fromString("Hello"));
+    assertEquals(3, s3Client.headObject(builder -> builder.bucket("tag-bucket").key("a.txt")).tagCount());
+
+    s3Client.putObjectTagging(builder -> builder.bucket("tag-bucket").key("a.txt")
+        .tagging(t -> t.tagSet(Tag.builder().key("k").value("v").build())));
+    assertEquals(1, s3Client.headObject(builder -> builder.bucket("tag-bucket").key("a.txt")).tagCount());
+
+    s3Client.deleteObjectTagging(builder -> builder.bucket("tag-bucket").key("a.txt"));
+    assertNull(s3Client.headObject(builder -> builder.bucket("tag-bucket").key("a.txt")).tagCount());
   }
 
   @Test

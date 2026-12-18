@@ -13,7 +13,6 @@ test_s3.py::test_copy_part_enc[sse-s3-sse-c-STANDARD-STANDARD-8388608]  # consis
 test_s3.py::test_delete_marker_nonversioned  # consistent with AWS: Amazon S3 answers no x-amz-delete-marker for a key deleted from an unversioned bucket; the test expects the "false" of RGW
 test_s3.py::test_encryption_sse_c_multipart_bad_download  # consistent with AWS: GetObject with another SSE-C key is 403 AccessDenied on Amazon S3; the test expects the 400 of RGW
 test_s3.py::test_encryption_sse_c_other_key  # consistent with AWS: GetObject with another SSE-C key is 403 AccessDenied on Amazon S3; the test expects the 400 of RGW
-test_s3.py::test_get_obj_head_tagging  # consistent with AWS: HeadObject of Amazon S3 answers no x-amz-tagging-count, only GetObject does
 test_s3.py::test_get_object_torrent  # out of scope: GetObjectTorrent is not implemented (501 NotImplemented); the test accepts a torrent or 404 NoSuchKey
 test_s3.py::test_list_buckets_paginated  # test environment: passes alone (run.sh -n 0 -k test_list_buckets_paginated); it expects an account without buckets, which the other workers of -n 8 create buckets in
 test_s3.py::test_multipart_get_part  # consistent with AWS: a partNumber out of range is 416 InvalidPartNumber on Amazon S3; the test expects the 400 InvalidPart of RGW

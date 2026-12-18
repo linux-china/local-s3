@@ -74,6 +74,9 @@ class HeadObjectController implements RouterHttpRequestHandler {
       ResponseUtils.putHeaderIfPresent(response, AmzHeaderNames.X_AMZ_MP_PARTS_COUNT, object.getPartsCount());
       SystemMetadataHeaders.addResponseHeaders(request, response, object.getContentType(), object.getSystemMetadata());
       ResponseUtils.addETag(response, object.getEtag());
+      if (0 != object.getTaggingCount()) {
+        response.putHeader(AmzHeaderNames.X_AMZ_TAGGING_COUNT, object.getTaggingCount());
+      }
       object.getUserMetadata().forEach((k, v) -> response.putHeader(AmzHeaderNames.X_AMZ_META_PREFIX + k, v));
       ObjectLockHeaders.addHeaders(response, object.getObjectLock());
       RestoreObjectController.addRestoreHeader(response, object.getRestoreExpiryDate());
