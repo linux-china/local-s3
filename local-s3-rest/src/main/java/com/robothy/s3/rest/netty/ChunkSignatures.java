@@ -1,13 +1,46 @@
 package com.robothy.s3.rest.netty;
 
+import io.netty.buffer.ByteBuf;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Verifies the signatures of an {@code aws-chunked} body while it is received, chunk by chunk, see
- * {@linkplain AwsChunkedBodyDecoder}. The signature of a chunk is chained to the one of the chunk before it, so an
- * instance verifies the chunks of one body, in order.
+ * {@linkplain AwsChunkedBodyDecoder}, or once it is, see {@linkplain #verifyBody}. The signature of a chunk is chained
+ * to the one of the chunk before it, so an instance verifies the chunks of one body, in order.
  */
 public interface ChunkSignatures {
+
+  /**
+   * Verify the signatures of a whole {@code aws-chunked} body, e.g. of a request that is verified once its body is
+   * received, whose body was received encoded rather than decoded while it was.
+   *
+   * @param signatures verifies the chunks of the body; used for this body alone.
+   * @param body hands the pieces of the body, in order, to the consumer it is given; a piece may be released once the
+   *     consumer returns.
+   * @return whether the body is well formed, and its chunks and its trailer have the signatures they carry.
+   */
+  static boolean verifyBody(ChunkSignatures signatures, Consumer<Consumer<ByteBuf>> body) {
+    // The decoder of the bodies that are decoded while they are received, so that one parser reads every body; what
+    // it decodes is discarded. No decoded length: only the signatures are verified here.
+    AwsChunkedBodyDecoder decoder = new AwsChunkedBodyDecoder(signatures, -1);
+    List<ByteBuf> decoded = new ArrayList<>();
+    try {
+      body.accept(piece -> {
+        try {
+          decoder.decode(piece, decoded);
+        } finally {
+          decoded.forEach(ByteBuf::release);
+          decoded.clear();
+        }
+      });
+      decoder.finish();
+      return true;
+    } catch (RequestBodyRejection _) {
+      return false;
+    }
+  }
 
   /**
    * Verifies nothing, e.g. for an unsigned {@code aws-chunked} body, or for a service that doesn't verify signatures.

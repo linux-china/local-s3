@@ -459,6 +459,87 @@ class AwsSignatureV4VerifierTest {
         .verifyChunk("0055627c9e194cb4542bae2aa5492e3c1575bbb81b612b7d234b86a503ef5497", sha256(second)));
   }
 
+  /**
+   * A signed body with a trailer, e.g. of an AWS SDK that sends a checksum after the content, verified whole once it is
+   * received, from the heap and from a file, and chunk by chunk while it is received: the same decoder reads it either
+   * way, so both accept the same bodies and reject the same ones.
+   */
+  @Test
+  void verifiesTheSignedTrailerOfABodyWhileItIsReceivedAndOnceItIs(@TempDir Path directory) throws IOException {
+    String path = "/examplebucket/trailer.txt";
+    String payload = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER";
+    Map<String, String> headers = new HashMap<>();
+    headers.put("content-encoding", "aws-chunked");
+    headers.put("host", "s3.amazonaws.com");
+    headers.put("x-amz-content-sha256", payload);
+    headers.put("x-amz-date", AMZ_DATE);
+    headers.put("x-amz-trailer", "x-amz-checksum-crc32");
+    String signedHeaders = "content-encoding;host;x-amz-content-sha256;x-amz-date;x-amz-trailer";
+    String seedSignature = sign("PUT", path, headers, signedHeaders, AMZ_DATE, payload);
+    headers.put("authorization", authorization(signedHeaders, seedSignature));
+    AwsSignatureV4Verifier.HeadVerification head = verifier.verifyHeadForBody(RouterHttpRequest.builder()
+        .method(HttpMethod.PUT).uri(path).path(path).httpVersion(HttpVersion.HTTP_1_1)
+        .headers(new HashMap<>(headers)).params(new HashMap<>()).build());
+    assertTrue(head.result().authenticated(), head.result().message());
+
+    byte[] content = "Hello, trailer!".getBytes(StandardCharsets.UTF_8);
+    String trailer = "x-amz-checksum-crc32:AAAAAA==";
+    byte[] encoded = signedTrailerBody(seedSignature, content, trailer, trailer);
+    assertTrailerVerified(directory, headers, path, head, encoded, true);
+
+    // The trailer that x-amz-trailer-signature signs isn't the one sent.
+    assertTrailerVerified(directory, headers, path, head,
+        signedTrailerBody(seedSignature, content, trailer, "x-amz-checksum-crc32:BBBBBB=="), false);
+    // The trailer misses the header that x-amz-trailer names.
+    assertTrailerVerified(directory, headers, path, head,
+        signedTrailerBody(seedSignature, content, trailer, "x-amz-checksum-sha1:AAAAAA=="), false);
+    // Nothing but line breaks may follow the trailer.
+    byte[] withJunk = Arrays.copyOf(encoded, encoded.length + 1);
+    withJunk[encoded.length] = 'x';
+    assertTrailerVerified(directory, headers, path, head, withJunk, false);
+  }
+
+  private void assertTrailerVerified(Path directory, Map<String, String> headers, String path,
+                                     AwsSignatureV4Verifier.HeadVerification head, byte[] encoded, boolean expected)
+      throws IOException {
+    VerificationResult whole = verify(headers, path, HttpMethod.PUT, encoded, 7, encoded.length - 20);
+    assertEquals(expected, whole.authenticated(), "Verified whole from the heap: " + whole.message());
+    VerificationResult file = verifyFileBody(directory, headers, path, encoded);
+    assertEquals(expected, file.authenticated(), "Verified whole from a file: " + file.message());
+    boolean chunked = ChunkSignatures.verifyBody(AwsSignatureV4Verifier.chunkSignatures(head.verifiedHead()),
+        consumer -> {
+          for (int from = 0; from < encoded.length; from += 5) {
+            consumer.accept(Unpooled.wrappedBuffer(encoded, from, Math.min(5, encoded.length - from)));
+          }
+        });
+    assertEquals(expected, chunked, "Verified chunk by chunk.");
+  }
+
+  /**
+   * An aws-chunked body of one chunk of data, signed from the seed signature, followed by a trailer that is signed as
+   * {@code signedTrailer} but sent as {@code sentTrailer}.
+   */
+  private static byte[] signedTrailerBody(String seedSignature, byte[] content, String signedTrailer,
+                                          String sentTrailer) {
+    byte[] signingKey = AwsSignatureV4Verifier.signingKey(SECRET_ACCESS_KEY, "20130524", "us-east-1", "s3");
+    String scope = "20130524/us-east-1/s3/aws4_request";
+    String emptySha256 = HexFormat.of().formatHex(sha256(new byte[0]));
+    String dataSignature = AwsSignatureV4Verifier.signature(signingKey, "AWS4-HMAC-SHA256-PAYLOAD\n" + AMZ_DATE + "\n"
+        + scope + "\n" + seedSignature + "\n" + emptySha256 + "\n" + HexFormat.of().formatHex(sha256(content)));
+    String finalSignature = AwsSignatureV4Verifier.signature(signingKey, "AWS4-HMAC-SHA256-PAYLOAD\n" + AMZ_DATE
+        + "\n" + scope + "\n" + dataSignature + "\n" + emptySha256 + "\n" + emptySha256);
+    String trailerSignature = AwsSignatureV4Verifier.signature(signingKey, "AWS4-HMAC-SHA256-TRAILER\n" + AMZ_DATE
+        + "\n" + scope + "\n" + finalSignature + "\n"
+        + HexFormat.of().formatHex(sha256(signedTrailer + "\n")));
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.writeBytes((Integer.toHexString(content.length) + ";chunk-signature=" + dataSignature + "\r\n")
+        .getBytes(StandardCharsets.US_ASCII));
+    out.writeBytes(content);
+    out.writeBytes(("\r\n0;chunk-signature=" + finalSignature + "\r\n" + sentTrailer + "\r\n"
+        + "x-amz-trailer-signature:" + trailerSignature + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+    return out.toByteArray();
+  }
+
   private static byte[] sha256(byte[] value) {
     try {
       return MessageDigest.getInstance("SHA-256").digest(value);

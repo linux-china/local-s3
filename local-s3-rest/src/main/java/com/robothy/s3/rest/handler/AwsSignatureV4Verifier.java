@@ -72,11 +72,6 @@ final class AwsSignatureV4Verifier {
       DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(java.time.ZoneOffset.UTC);
   private static final Pattern WHITESPACE = Pattern.compile("[\\t\\n\\r ]+");
   private static final Pattern HEX_SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
-  /**
-   * The longest line of chunk metadata that is read, e.g. {@code <hex length>;chunk-signature=<64 hex digits>} or a
-   * trailing header, so that a body that isn't {@code aws-chunked} isn't read into a string whole.
-   */
-  private static final int MAX_CHUNK_HEADER_LENGTH = 8 * 1024;
   private static final int MAX_SIGNING_KEY_CACHE_SIZE = 1024;
   private static final Map<SigningKeyCacheKey, byte[]> SIGNING_KEY_CACHE = new ConcurrentHashMap<>();
 
@@ -365,8 +360,8 @@ final class AwsSignatureV4Verifier {
       if (hashOfBody) {
         return payloadHashResult(payloadHash, sha256Hex(bytes));
       }
-      boolean verified = verifyChunkSignatures(bytes, head.signingKey(), head.amzDate(), head.scope(),
-          head.seedSignature(), chunkedWithTrailer, chunkedWithTrailer ? head.trailerHeaderNames() : null);
+      boolean verified = ChunkSignatures.verifyBody(new ChainedChunkSignatures(head, chunkedWithTrailer),
+          bytes::forEachPiece);
       return verified ? VerificationResult.success() : signatureMismatch();
     }
   }
@@ -382,8 +377,7 @@ final class AwsSignatureV4Verifier {
 
   /**
    * Verify the chunk signatures of the {@code aws-chunked} body of a request whose head is verified while the body is
-   * received, rather than once it is, see {@linkplain ChunkSignatures}. The trailer is verified like
-   * {@linkplain #verifyPayload} does.
+   * received, rather than once it is, see {@linkplain ChunkSignatures}.
    *
    * @param head the verified head of the request.
    * @return verifies the chunk signatures of the body, or nothing if the body isn't signed;
@@ -407,7 +401,7 @@ final class AwsSignatureV4Verifier {
 
   /**
    * Verifies the chunk signatures of a body one chunk at a time, each chained to the signature before it, starting
-   * from the seed signature of the head.
+   * from the seed signature of the head: of a body decoded while it is received, and of one verified once it is.
    */
   private static final class ChainedChunkSignatures implements ChunkSignatures {
 
@@ -851,12 +845,8 @@ final class AwsSignatureV4Verifier {
    * Hash a request body without copying it, if it is in memory.
    */
   private static String sha256Hex(PayloadBytes body) {
-    return sha256Hex(body, 0, body.length());
-  }
-
-  private static String sha256Hex(PayloadBytes value, long index, long length) {
     MessageDigest digest = sha256();
-    value.digest(digest, index, length);
+    body.digest(digest, 0, body.length());
     return HexFormat.of().formatHex(digest.digest());
   }
 
@@ -875,98 +865,6 @@ final class AwsSignatureV4Verifier {
     } catch (IllegalArgumentException _) {
       return false;
     }
-  }
-
-  /**
-   * Verify the signatures of an {@code aws-chunked} encoded body. The body is read in place, by
-   * index, so that neither the body nor its chunks are copied if the body is in memory.
-   */
-  private static boolean verifyChunkSignatures(PayloadBytes encodedBody, byte[] signingKey,
-      String amzDate, String scope, String seedSignature, boolean hasTrailer,
-      String trailerHeaderNames) {
-    long end = encodedBody.length();
-    if (end == 0) {
-      return false;
-    }
-    long offset = 0;
-    String previousSignature = seedSignature;
-    while (offset < end) {
-      long lineEnd = indexOfCrlf(encodedBody, offset, end);
-      if (lineEnd < 0) {
-        return false;
-      }
-      if (lineEnd - offset > MAX_CHUNK_HEADER_LENGTH) {
-        return false;
-      }
-      String header = encodedBody.toString(offset, (int) (lineEnd - offset), StandardCharsets.US_ASCII);
-      offset = lineEnd + 2;
-      String[] headerParts = header.split(";");
-      final long chunkLength;
-      try {
-        chunkLength = Long.parseLong(headerParts[0].trim(), 16);
-      } catch (NumberFormatException _) {
-        return false;
-      }
-      String chunkSignature = null;
-      for (int i = 1; i < headerParts.length; i++) {
-        String[] extension = headerParts[i].split("=", 2);
-        if (extension.length == 2 && "chunk-signature".equalsIgnoreCase(extension[0].trim())) {
-          chunkSignature = extension[1].trim();
-        }
-      }
-      if (chunkSignature == null || !HEX_SHA256.matcher(chunkSignature).matches()
-          || chunkLength < 0 || chunkLength > end - offset) {
-        return false;
-      }
-      String chunkStringToSign = CHUNK_ALGORITHM + '\n' + amzDate + '\n' + scope + '\n'
-          + previousSignature + '\n' + EMPTY_SHA256 + '\n'
-          + sha256Hex(encodedBody, offset, chunkLength);
-      String expected = signature(signingKey, chunkStringToSign);
-      if (!secureEquals(expected, chunkSignature)) {
-        return false;
-      }
-      previousSignature = chunkSignature;
-      offset += chunkLength;
-      if (chunkLength == 0) {
-        return hasTrailer
-            ? verifyTrailer(encodedBody, offset, end, signingKey, amzDate, scope,
-                previousSignature, trailerHeaderNames)
-            : onlyCrlfRemains(encodedBody, offset, end);
-      }
-      if (end - offset < 2
-          || encodedBody.getByte(offset) != '\r' || encodedBody.getByte(offset + 1) != '\n') {
-        return false;
-      }
-      offset += 2;
-    }
-    return false;
-  }
-
-  private static boolean verifyTrailer(PayloadBytes encodedBody, long offset, long end, byte[] signingKey,
-      String amzDate, String scope, String previousSignature, String trailerHeaderNames) {
-    Map<String, String> trailerHeaders = new HashMap<>();
-    while (offset < end) {
-      long lineEnd = indexOfCrlf(encodedBody, offset, end);
-      if (lineEnd < 0 || lineEnd - offset > MAX_CHUNK_HEADER_LENGTH) {
-        return false;
-      }
-      if (lineEnd == offset) {
-        offset += 2;
-        break;
-      }
-      String line = encodedBody.toString(offset, (int) (lineEnd - offset), StandardCharsets.UTF_8);
-      int separator = line.indexOf(':');
-      if (separator <= 0) {
-        return false;
-      }
-      trailerHeaders.put(line.substring(0, separator).toLowerCase(Locale.ROOT),
-          normalizeHeaderValue(line.substring(separator + 1)));
-      offset = lineEnd + 2;
-    }
-    if (offset != end) {
-      return false;
-    }
-    return verifyTrailerSignature(trailerHeaders, signingKey, amzDate, scope, previousSignature, trailerHeaderNames);
   }
 
   /**
@@ -1000,30 +898,6 @@ final class AwsSignatureV4Verifier {
         + previousSignature + '\n'
         + sha256Hex(canonicalTrailer.toString().getBytes(StandardCharsets.UTF_8));
     return secureEquals(signature(signingKey, trailerStringToSign), trailerSignature);
-  }
-
-  private static boolean onlyCrlfRemains(PayloadBytes value, long offset, long end) {
-    return offset == end
-        || offset + 2 == end && value.getByte(offset) == '\r' && value.getByte(offset + 1) == '\n';
-  }
-
-  /**
-   * Find the first CRLF in {@code value} between {@code offset} (inclusive) and {@code end} (exclusive).
-   *
-   * @return the absolute index of the CR; {@code -1} if there is no CRLF.
-   */
-  private static long indexOfCrlf(PayloadBytes value, long offset, long end) {
-    long from = offset;
-    while (true) {
-      long cr = value.indexOf(from, end, (byte) '\r');
-      if (cr < 0 || cr + 1 >= end) {
-        return -1;
-      }
-      if (value.getByte(cr + 1) == '\n') {
-        return cr;
-      }
-      from = cr + 1;
-    }
   }
 
   /**

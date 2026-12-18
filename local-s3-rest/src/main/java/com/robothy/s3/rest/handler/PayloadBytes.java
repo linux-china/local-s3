@@ -11,6 +11,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.function.Consumer;
 
 /**
  * The bytes of a request body, read by index, so that the payload of a request can be verified in place, whether its
@@ -37,22 +38,20 @@ abstract sealed class PayloadBytes implements AutoCloseable {
 
   abstract long length();
 
-  abstract byte getByte(long index);
-
-  /**
-   * Find a byte.
-   *
-   * @return the index of the first {@code value} from {@code from} (inclusive) to {@code to} (exclusive); {@code -1}
-   *     if there is none.
-   */
-  abstract long indexOf(long from, long to, byte value);
-
   abstract String toString(long index, int count, Charset charset);
 
   /**
    * Update a digest with the bytes of a region, without copying them if they are in memory.
    */
   abstract void digest(MessageDigest digest, long index, long count);
+
+  /**
+   * Hand all the bytes to a consumer, a piece at a time, in order, without copying them if they are in memory.
+   *
+   * @param consumer receives each piece, which is released once the consumer returns; a slice of it that the consumer
+   *     retains stays valid only until the next piece.
+   */
+  abstract void forEachPiece(Consumer<ByteBuf> consumer);
 
   @Override
   public void close() {
@@ -78,17 +77,6 @@ abstract sealed class PayloadBytes implements AutoCloseable {
     }
 
     @Override
-    byte getByte(long index) {
-      return buffer.getByte(start + Math.toIntExact(index));
-    }
-
-    @Override
-    long indexOf(long from, long to, byte value) {
-      int found = buffer.indexOf(start + Math.toIntExact(from), start + Math.toIntExact(to), value);
-      return found < 0 ? -1 : found - start;
-    }
-
-    @Override
     String toString(long index, int count, Charset charset) {
       return buffer.toString(start + Math.toIntExact(index), count, charset);
     }
@@ -101,17 +89,25 @@ abstract sealed class PayloadBytes implements AutoCloseable {
         }
       }
     }
+
+    @Override
+    void forEachPiece(Consumer<ByteBuf> consumer) {
+      // A slice of its own, whose reader index the consumer moves, so that the body is left unread.
+      ByteBuf piece = buffer.retainedSlice(start, buffer.readableBytes());
+      try {
+        consumer.accept(piece);
+      } finally {
+        piece.release();
+      }
+    }
   }
 
   /**
-   * The bytes of a file, read through a window that holds the bytes around the last one read, so that the small reads
-   * of a chunk header don't read the file byte by byte.
+   * The bytes of a file, read in pieces of {@linkplain #BUFFER_SIZE} through one buffer.
    */
   static final class FileBytes extends PayloadBytes {
 
-    private static final int WINDOW_SIZE = 64 * 1024;
-
-    private static final int DIGEST_BUFFER_SIZE = 1024 * 1024;
+    private static final int BUFFER_SIZE = 1024 * 1024;
 
     private final Path file;
 
@@ -119,14 +115,7 @@ abstract sealed class PayloadBytes implements AutoCloseable {
 
     private final FileChannel channel;
 
-    private final ByteBuffer window = ByteBuffer.allocate(WINDOW_SIZE);
-
-    /**
-     * The index of the first byte of the window in the file.
-     */
-    private long windowStart;
-
-    private ByteBuffer digestBuffer;
+    private ByteBuffer buffer;
 
     FileBytes(Path file, long length) {
       this.file = file;
@@ -136,37 +125,11 @@ abstract sealed class PayloadBytes implements AutoCloseable {
       } catch (IOException e) {
         throw new UncheckedIOException("Failed to open the request body file " + file + ".", e);
       }
-      window.limit(0);
     }
 
     @Override
     long length() {
       return length;
-    }
-
-    @Override
-    byte getByte(long index) {
-      checkIndex(index, 1);
-      loadWindow(index);
-      return window.get(Math.toIntExact(index - windowStart));
-    }
-
-    @Override
-    long indexOf(long from, long to, byte value) {
-      long end = Math.min(to, length);
-      for (long index = Math.max(from, 0); index < end; ) {
-        loadWindow(index);
-        byte[] bytes = window.array();
-        int offset = Math.toIntExact(index - windowStart);
-        int limit = (int) Math.min(window.limit(), end - windowStart);
-        for (int i = offset; i < limit; i++) {
-          if (bytes[i] == value) {
-            return windowStart + i;
-          }
-        }
-        index = windowStart + limit;
-      }
-      return -1;
     }
 
     @Override
@@ -180,18 +143,37 @@ abstract sealed class PayloadBytes implements AutoCloseable {
     @Override
     void digest(MessageDigest digest, long index, long count) {
       checkIndex(index, count);
-      if (digestBuffer == null) {
-        digestBuffer = ByteBuffer.allocate(DIGEST_BUFFER_SIZE);
+      forEachPiece(index, count, piece -> digest.update(piece));
+    }
+
+    @Override
+    void forEachPiece(Consumer<ByteBuf> consumer) {
+      forEachPiece(0, length, piece -> {
+        ByteBuf wrapped = Unpooled.wrappedBuffer(piece);
+        try {
+          consumer.accept(wrapped);
+        } finally {
+          wrapped.release();
+        }
+      });
+    }
+
+    /**
+     * Read a region of the file into the buffer, a piece at a time.
+     */
+    private void forEachPiece(long index, long count, Consumer<ByteBuffer> consumer) {
+      if (buffer == null) {
+        buffer = ByteBuffer.allocate((int) Math.min(BUFFER_SIZE, Math.max(length, 1)));
       }
       long position = index;
       long remaining = count;
       while (remaining > 0) {
-        digestBuffer.clear().limit((int) Math.min(DIGEST_BUFFER_SIZE, remaining));
-        readFully(digestBuffer, position);
-        digestBuffer.flip();
-        position += digestBuffer.remaining();
-        remaining -= digestBuffer.remaining();
-        digest.update(digestBuffer);
+        buffer.clear().limit((int) Math.min(buffer.capacity(), remaining));
+        readFully(buffer, position);
+        buffer.flip();
+        position += buffer.remaining();
+        remaining -= buffer.remaining();
+        consumer.accept(buffer);
       }
     }
 
@@ -204,24 +186,11 @@ abstract sealed class PayloadBytes implements AutoCloseable {
       }
     }
 
-    /**
-     * Make the window hold the byte at {@code index}, which is within the file.
-     */
-    private void loadWindow(long index) {
-      if (index >= windowStart && index < windowStart + window.limit()) {
-        return;
-      }
-      window.clear().limit((int) Math.min(WINDOW_SIZE, length - index));
-      readFully(window, index);
-      window.flip();
-      windowStart = index;
-    }
-
-    private void readFully(ByteBuffer buffer, long position) {
+    private void readFully(ByteBuffer target, long position) {
       try {
         long at = position;
-        while (buffer.hasRemaining()) {
-          int read = channel.read(buffer, at);
+        while (target.hasRemaining()) {
+          int read = channel.read(target, at);
           if (read < 0) {
             throw new IOException("The request body file " + file + " ended before " + length + " bytes.");
           }

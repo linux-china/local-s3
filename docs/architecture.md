@@ -48,6 +48,9 @@ socket ─▶ event loop (Netty)                                  ─▶ executo
   the AWS SDKs over plain HTTP, is decoded while it is written, with its chunk signatures verified chunk by chunk, so
   its file holds the decoded content and is renamed like any other. A smaller `aws-chunked` body, buffered on the heap,
   is decoded by the same decoder once it is complete, so both sizes reject a malformed body alike (`IncompleteBody`).
+  A signed `aws-chunked` body that is received encoded, e.g. one without `x-amz-decoded-content-length`, has its chunk
+  and trailer signatures verified by that decoder too, once it is received, and what it decodes to is discarded: one
+  parser reads the chunks and the trailer of every body.
   In `IN_MEMORY` mode the large body of a `PUT`, i.e.
   of `PutObject` and `UploadPart`, is received into the heap instead, decoded the same way, in chunks that the
   `InMemoryStorage` takes over when it stores the body (`HeapContent`): the upload neither touches the disk, e.g. a
