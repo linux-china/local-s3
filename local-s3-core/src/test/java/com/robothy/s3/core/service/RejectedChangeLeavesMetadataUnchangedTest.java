@@ -31,10 +31,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 /**
- * An operation that rejects a request does so before it changes the metadata of the bucket: an {@code IN_MEMORY}
- * service has no store to restore a bucket from, so {@linkplain DefaultBucketGuard} keeps whatever a rejected change did
- * to it. {@linkplain RejectionCheckingBucketGuard} compares the bucket before and after every rejected change of the
- * requests below, which reach the checks of the operations that change a bucket in several steps.
+ * An operation that rejects a request does so before it changes the metadata of the bucket: a {@code PERSISTENCE}
+ * service doesn't reload a bucket after a rejection, see {@code docs/architecture.md#metadata-locals3store}.
+ * {@linkplain RejectionCheckingBucketGuard} compares the bucket before and after every rejected change of the requests
+ * below, which reach the checks of the operations that change a bucket in several steps.
  */
 class RejectedChangeLeavesMetadataUnchangedTest {
 

@@ -16,11 +16,11 @@ import tools.jackson.databind.json.JsonMapper;
  * A {@linkplain BucketGuard} of an {@code IN_MEMORY} service that checks the contract the guard relies on: an operation
  * that rejects a request with a {@linkplain LocalS3Exception} does so before it changes the metadata of the bucket.
  *
- * <p>An {@code IN_MEMORY} service has no store to reload a bucket from, so {@linkplain DefaultBucketGuard} keeps
- * whatever a failed change did to the metadata, and a {@code PERSISTENCE} service doesn't reload a bucket after a
- * rejection either. This guard takes a snapshot of the bucket before the outermost change of a bucket, and compares it
- * with the bucket once the change is rejected; a rejection that left the bucket changed is recorded as a violation
- * rather than thrown, so that the operation under test fails the way it would without the check.
+ * <p>A {@code PERSISTENCE} service doesn't reload a bucket after a rejection, and the guard it delegates to, like that of
+ * the vector buckets of an {@code IN_MEMORY} service, neither reloads nor undoes a change, so what a rejection left
+ * behind stays for it to see. This guard takes a snapshot of the bucket before the outermost change of a bucket, and
+ * compares it with the bucket once the change is rejected; a rejection that left the bucket changed is recorded as a
+ * violation rather than thrown, so that the operation under test fails the way it would without the check.
  */
 final class RejectionCheckingBucketGuard implements BucketGuard {
 

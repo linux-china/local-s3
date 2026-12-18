@@ -146,7 +146,8 @@ public class BucketMetadata {
   private CORSConfiguration cors;
 
   /**
-   * The lifecycle configuration of the bucket, which LocalS3 stores but never applies; {@code null} for none.
+   * The lifecycle configuration of the bucket, see {@code docs/semantics.md#lifecycle-configuration}; {@code null} for
+   * none.
    */
   private BucketLifecycleConfiguration lifecycle;
 

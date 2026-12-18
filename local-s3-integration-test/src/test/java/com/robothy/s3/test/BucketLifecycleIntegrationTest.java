@@ -23,7 +23,8 @@ import software.amazon.awssdk.services.s3.model.TransitionDefaultMinimumObjectSi
 import software.amazon.awssdk.services.s3.model.TransitionStorageClass;
 
 /**
- * The lifecycle configuration of a bucket is stored and read back through the AWS SDK, but never applied.
+ * The lifecycle configuration of a bucket is stored and read back through the AWS SDK, and applied only when asked,
+ * see {@code docs/semantics.md#lifecycle-configuration}.
  */
 class BucketLifecycleIntegrationTest {
 
@@ -108,7 +109,7 @@ class BucketLifecycleIntegrationTest {
   }
 
   /**
-   * The rules are stored, not applied: an object that a rule expires stays.
+   * Putting the rules doesn't apply them: an object that a rule expires stays until the rules are applied.
    */
   @Test
   @LocalS3(buckets = BUCKET)

@@ -144,14 +144,15 @@ If the operation or the persistence fails:
 
 + the objects written during the transaction are deleted, and the recorded deletions are discarded;
 + in a `PERSISTENCE` service, the in-memory metadata of the bucket is reloaded from the store, dropping what was changed
-  in memory only — unless the failure is a rejection of the request (a `LocalS3Exception`), which the services raise
-  before they change anything;
-+ in an `IN_MEMORY` service, which has no store to reload from (see [Metadata](#metadata-locals3store)), the change is
-  undone in memory instead: the bucket records the state of each object key and of the multipart uploads of each key
-  before the operation first changes them, together with its settings, and restores them, so a failed operation leaves
-  no part of its change behind, rejection or not. A bucket that the operation created is removed again, and one that it
-  deleted is put back. Recording copies the metadata of each key that the operation changes, which grows with the
-  number of versions of the key.
+  in memory only — unless the failure is a rejection of the request (a `LocalS3Exception` or a
+  `LocalS3VectorException`), which the services raise before they change anything;
++ in an `IN_MEMORY` service, which has no store to reload from (see [Metadata](#metadata-locals3store)), the change of
+  an S3 bucket is undone in memory instead: the bucket records the state of each object key and of the multipart
+  uploads of each key before the operation first changes them, together with its settings, and restores them, so a
+  failed operation leaves no part of its change behind, rejection or not. A bucket that the operation created is
+  removed again, and one that it deleted is put back. Recording keeps only the versions of a key that the operation
+  touches, not a copy of all of them, so writing a key with many versions doesn't cost a copy of its history. A vector
+  bucket of an `IN_MEMORY` service records nothing to undo, so a failed change of it keeps what it changed.
 
 Deleting only after the metadata is persisted means that persisted metadata never references a deleted object, even if
 the process dies in between; at worst an unreferenced file is left behind.
@@ -207,12 +208,18 @@ A `PERSISTENCE` service keeps its metadata in an [H2 MVStore](https://www.h2data
 
 An `IN_MEMORY` service keeps the metadata of its S3 buckets and its vector buckets only in the heap: storing a bucket
 writes nothing (`HeapBucketMetadataStore`), so a change costs no serialization. The heap is then the only copy, and there
-is nothing to reload a bucket from after a failed change: an operation that fails after it changed the metadata keeps
-that change. This is a deliberate trade-off of a service for tests; the requests that clients get wrong are rejected
-before anything is changed. That is checked rather than assumed: `RejectedChangeLeavesMetadataUnchangedTest` runs the
+is nothing to reload a bucket from after a failed change. A failed change of an S3 bucket is undone in memory instead
+(see [A change](#a-change)). A vector bucket records no undo: an operation on it that fails after it changed the
+metadata keeps that change. This is a deliberate trade-off of a service for tests.
+
+Both modes count on the services to reject the requests that clients get wrong before they change anything: a
+`PERSISTENCE` service doesn't reload a bucket after a rejection, and a vector bucket of an `IN_MEMORY` service
+undoes nothing. For S3 buckets that is checked rather than assumed: `RejectedChangeLeavesMetadataUnchangedTest` runs the
 rejections of the operations that change a bucket in several steps, e.g. `CompleteMultipartUpload`, `CopyObject`,
 `RenameObject`, `DeleteObjects` and Object Lock, through `RejectionCheckingBucketGuard`, a guard of its tests that
-compares a snapshot of the bucket before and after every rejected change. With initial data, the metadata is read once from the data directory's `buckets.mvstore`,
+compares a snapshot of the bucket before and after every rejected change.
+
+With initial data, the metadata of an `IN_MEMORY` service is read once from the data directory's `buckets.mvstore`,
 opened read-only, and never written back. The store is closed once it is read, so the metadata of every object is read
 as the JSON the store holds, and parsed by a service the first time it uses the object (`MetadataSnapshot`); with the
 initial data cache, the services that start from the same directory share that JSON, so starting one, or resetting it,
