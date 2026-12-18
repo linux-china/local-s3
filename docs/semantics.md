@@ -98,6 +98,9 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   plain HTTP sends `aws-chunked` bodies, and may upload an object exactly as large as the limit. The encoded body may
   exceed the decoded length by 1/32 plus 64 KiB, which chunks of at least 8 KiB, the minimum of Amazon S3, stay
   within. An `aws-chunked` body without `x-amz-decoded-content-length` is limited by its encoded length.
++ An `aws-chunked` body whose chunks add up to more than its `x-amz-decoded-content-length` is rejected with
+  `400 IncompleteBody` as soon as the size line of the chunk that goes past it is received, before the data of that
+  chunk is buffered. A body whose chunks add up to less is rejected the same way once it is complete.
 + The body of a request that sets a configuration is limited to **1 MiB**, far above what Amazon S3 accepts, e.g. a
   20 KB bucket policy or 1000 lifecycle rules: `CreateBucket`, `PutBucketPolicy`, `PutBucketLifecycleConfiguration`,
   `PutBucketReplication`, `PutBucketNotificationConfiguration`, `PutBucketEncryption`, `PutBucketCors`,

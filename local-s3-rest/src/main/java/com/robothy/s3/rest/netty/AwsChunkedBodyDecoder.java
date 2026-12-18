@@ -188,6 +188,12 @@ final class AwsChunkedBodyDecoder {
     if (size < 0) {
       throw malformed();
     }
+    // Before the data of the chunk, rather than once the body is complete: the data would be buffered, in a file or
+    // in the heap budget of the storage, only to be rejected.
+    if (expectedLength >= 0 && size > expectedLength - decodedLength) {
+      throw new RequestBodyRejection(S3ErrorCode.IncompleteBody, "The aws-chunked request body has more than the "
+          + expectedLength + " bytes of x-amz-decoded-content-length.");
+    }
     chunkSignature = null;
     for (int i = 1; i < parts.length; i++) {
       String[] extension = parts[i].split("=", 2);

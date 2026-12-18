@@ -88,6 +88,26 @@ class AwsChunkedBodyDecoderTest {
   }
 
   /**
+   * A body that goes past its {@code x-amz-decoded-content-length} is rejected at the size line of the chunk that goes
+   * past it, before the data of that chunk, rather than once the whole body is received.
+   */
+  @Test
+  void rejectsAChunkThatGoesPastTheDecodedLengthBeforeItsData() {
+    byte[] encoded = encode(CONTENT, 65_536, null, null);
+    AwsChunkedBodyDecoder decoder = new AwsChunkedBodyDecoder(ChunkSignatures.UNVERIFIED, CONTENT.length - 1);
+    ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+    assertIncompleteBody(assertThrows(RequestBodyRejection.class, () -> decode(decoder, encoded, 1000, decoded)));
+    assertEquals(65_536, decoded.size(), "The first chunk fits; the data of the second one isn't decoded.");
+
+    // A size that no body could have is rejected at once, not after the data that follows it.
+    assertIncompleteBody(assertThrows(RequestBodyRejection.class, () -> decode(
+        new AwsChunkedBodyDecoder(ChunkSignatures.UNVERIFIED, 3), ascii("7fffffffffffffff\r\nabc"), 100)));
+    // Without a declared length, there is nothing to go past.
+    assertArrayEquals(ascii("abc"), decode(new AwsChunkedBodyDecoder(ChunkSignatures.UNVERIFIED, -1),
+        ascii("7fffffffffffffff\r\nabc"), 100));
+  }
+
+  /**
    * The final CRLF of a body without a trailer may be missing.
    */
   @Test
@@ -103,22 +123,31 @@ class AwsChunkedBodyDecoderTest {
 
   private static byte[] decode(AwsChunkedBodyDecoder decoder, byte[] encoded, int pieceSize) {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
+    decode(decoder, encoded, pieceSize, out);
+    return out.toByteArray();
+  }
+
+  /**
+   * Decode a body into {@code out}, which keeps what was decoded before a rejection.
+   */
+  private static void decode(AwsChunkedBodyDecoder decoder, byte[] encoded, int pieceSize,
+                             ByteArrayOutputStream out) {
     for (int from = 0; from < encoded.length; from += pieceSize) {
       ByteBuf piece = Unpooled.copiedBuffer(encoded, from, Math.min(pieceSize, encoded.length - from));
       List<ByteBuf> decoded = new ArrayList<>();
       try {
         decoder.decode(piece, decoded);
+      } finally {
+        // Also what the piece decoded to before it was rejected.
         for (ByteBuf data : decoded) {
           byte[] bytes = new byte[data.readableBytes()];
           data.readBytes(bytes);
           out.writeBytes(bytes);
+          data.release();
         }
-      } finally {
-        decoded.forEach(ByteBuf::release);
         piece.release();
       }
     }
-    return out.toByteArray();
   }
 
   /**

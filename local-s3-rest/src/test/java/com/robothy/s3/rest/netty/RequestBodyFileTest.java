@@ -244,6 +244,25 @@ class RequestBodyFileTest {
   }
 
   /**
+   * A chunk that goes past the decoded length that the request declares fails the body before its data is written,
+   * rather than once the client has sent all of it.
+   */
+  @Test
+  void failsAnAwsChunkedBodyThatGoesPastItsDecodedLengthBeforeTheBodyIsComplete() throws IOException {
+    RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener,
+        new AwsChunkedBodyDecoder(ChunkSignatures.UNVERIFIED, 1000));
+    file.write(Unpooled.copiedBuffer(("100000\r\n" + "a".repeat(5000))
+        .getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+    executor.runAll();
+
+    assertNull(listener.body);
+    RequestBodyRejection rejection = assertInstanceOf(RequestBodyRejection.class, listener.failure,
+        "Failed before the body is complete.");
+    assertEquals(com.robothy.s3.core.exception.S3ErrorCode.IncompleteBody, rejection.errorCode());
+    assertEquals(0, countFiles());
+  }
+
+  /**
    * The content is measured while it is written, so that it isn't read again to be stored; the body carries the
    * digests, whether it is mapped or only in its file.
    */
