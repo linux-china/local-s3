@@ -186,8 +186,9 @@ class StaticWebsiteController implements RouterHttpRequestHandler {
     if (!key.isEmpty() || configuration(bucket).isPresent()) {
       return true;
     }
-    // The root of a bucket that was never configured as a website lists the bucket, which is what an unsigned
-    // ListObjects of a public bucket asks for, unless the bucket has an index document to serve instead.
+    // The root of a bucket that was never configured as a website is a ListObjects, which servesAnonymously leaves to
+    // be signed, unless the bucket has an index document to serve instead; see
+    // {@code docs/semantics.md#which-requests-are-served-as-a-website}.
     return objectExists(bucket, settings.indexDocument());
   }
 
