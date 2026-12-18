@@ -606,6 +606,39 @@ class S3TablesServiceTest {
   }
 
   @Test
+  void tags_added_and_removed_at_once_are_all_kept() throws Exception {
+    String arn = createTableBucket("tagged");
+    s3Tables.tagResource(arn, IcebergJson.read("{\"tags\":{\"gone\":\"x\"}}"));
+    int writers = 8;
+    try (ExecutorService executor = Executors.newFixedThreadPool(writers + 1)) {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<?>> futures = new java.util.ArrayList<>();
+      for (int w = 0; w < writers; w++) {
+        int writer = w;
+        futures.add(executor.submit(() -> {
+          start.await();
+          for (int i = 0; i < 20; i++) {
+            s3Tables.tagResource(arn, IcebergJson.read("{\"tags\":{\"k" + writer + "-" + i + "\":\"v\"}}"));
+          }
+          return null;
+        }));
+      }
+      futures.add(executor.submit(() -> {
+        start.await();
+        s3Tables.untagResource(arn, List.of("gone"));
+        return null;
+      }));
+      start.countDown();
+      for (Future<?> future : futures) {
+        future.get();
+      }
+    }
+    ObjectNode tags = (ObjectNode) s3Tables.listTagsForResource(arn).path("tags");
+    assertEquals(writers * 20, tags.size());
+    assertFalse(tags.has("gone"));
+  }
+
+  @Test
   void two_configurations_stored_on_a_table_bucket_at_once_both_stay() throws Exception {
     try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
       for (int i = 0; i < 50; i++) {

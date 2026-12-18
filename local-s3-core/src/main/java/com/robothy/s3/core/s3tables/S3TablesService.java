@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -732,10 +733,8 @@ public final class S3TablesService {
    * @throws S3TablesException if the resource doesn't exist.
    */
   public void tagResource(String resourceArn, ObjectNode request) {
-    requireResource(resourceArn);
-    Map<String, String> tags = new LinkedHashMap<>(store.getTags(resourceArn));
-    tags.putAll(IcebergJson.toStringMap(request.get("tags")));
-    store.putTags(resourceArn, tags);
+    Map<String, String> added = IcebergJson.toStringMap(request.get("tags"));
+    updateTags(resourceArn, tags -> tags.putAll(added));
   }
 
   /**
@@ -746,10 +745,23 @@ public final class S3TablesService {
    * @throws S3TablesException if the resource doesn't exist.
    */
   public void untagResource(String resourceArn, List<String> tagKeys) {
-    requireResource(resourceArn);
-    Map<String, String> tags = new LinkedHashMap<>(store.getTags(resourceArn));
-    tagKeys.forEach(tags::remove);
-    store.putTags(resourceArn, tags);
+    updateTags(resourceArn, tags -> tagKeys.forEach(tags::remove));
+  }
+
+  /**
+   * Read, change and write back the tags of a resource, again from the start when a concurrent change got there first,
+   * so that neither change is lost.
+   */
+  private void updateTags(String resourceArn, Consumer<Map<String, String>> change) {
+    while (true) {
+      requireResource(resourceArn);
+      Map<String, String> current = store.getTags(resourceArn);
+      Map<String, String> updated = new LinkedHashMap<>(current);
+      change.accept(updated);
+      if (store.replaceTags(resourceArn, current, updated)) {
+        return;
+      }
+    }
   }
 
   /*

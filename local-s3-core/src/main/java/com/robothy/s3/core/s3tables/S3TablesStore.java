@@ -522,6 +522,36 @@ public final class S3TablesStore {
   }
 
   /**
+   * Replace the tags of a resource, if they are still the ones the caller read.
+   *
+   * @param arn the ARN of the resource.
+   * @param expected the tags the caller read; empty if it had none.
+   * @param updated the tags to store; empty to remove them all.
+   * @return {@code true} if they were replaced; {@code false} if they changed meanwhile.
+   */
+  public boolean replaceTags(String arn, Map<String, String> expected, Map<String, String> updated) {
+    while (true) {
+      // Compared as values, for the same reason as in replaceTable.
+      String json = tags.get(arn);
+      if (!(json == null ? expected.isEmpty() : expected.equals(JsonUtils.fromJson(json, LinkedHashMap.class)))) {
+        return false;
+      }
+      boolean replaced;
+      if (json == null) {
+        replaced = updated.isEmpty() || tags.putIfAbsent(arn, JsonUtils.toJson(updated)) == null;
+      } else if (updated.isEmpty()) {
+        replaced = tags.remove(arn, json);
+      } else {
+        replaced = tags.replace(arn, json, JsonUtils.toJson(updated));
+      }
+      if (replaced) {
+        commit();
+        return true;
+      }
+    }
+  }
+
+  /**
    * Remove the tags of a resource, which a delete of that resource does.
    *
    * @param arn the ARN of the resource.

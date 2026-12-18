@@ -72,11 +72,10 @@ public class LocalS3Extension implements BeforeAllCallback, AfterAllCallback, Be
 
   @Override
   public void afterAll(@NonNull ExtensionContext context) {
+    // The initial data cache is left as it is: it is shared by the whole JVM, so that the test classes that start
+    // from the same data path load it only once, and its LRU limits already keep a large suite from holding the data
+    // of every data path on the heap.
     stop(context);
-
-    // Release the initial data that the tests of this class cached, so that a large suite doesn't keep the
-    // data of every data path it ran with on the heap.
-    com.robothy.s3.rest.LocalS3.clearInitialDataCache();
   }
 
   /**
