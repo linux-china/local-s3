@@ -125,10 +125,64 @@ class LocalS3ResetTest {
   }
 
   /**
-   * A reset from the thread of a request would wait for that request, i.e. for itself.
+   * A listener that runs on the thread of a request, and calls the service over HTTP, doesn't hold off a reset that
+   * another thread requests meanwhile: the reset would wait for the request, which waits for the listener, whose call
+   * waits for the reset. The changes of a request are delivered once it no longer holds the reset off.
    */
   @Test
-  void aResetWithinARequestOfTheServiceIsRefused() throws Exception {
+  void aListenerThatCallsTheServiceOnTheThreadOfARequestDoesNotHoldOffAReset() throws Exception {
+    CountDownLatch listening = new CountDownLatch(1);
+    CountDownLatch call = new CountDownLatch(1);
+    List<Object> calls = new CopyOnWriteArrayList<>();
+    LocalS3[] service = new LocalS3[1];
+    LocalS3 localS3 = LocalS3.builder().port(-1).mode(LocalS3Mode.IN_MEMORY).buckets("bucket")
+        .events(events -> events.listener(change -> {
+          if (change.type() != S3ChangeType.OBJECT_CREATED || !"a.txt".equals(change.key())) {
+            return;
+          }
+          listening.countDown();
+          await(call);
+          try {
+            // Bounded, so that the test fails rather than hangs if the call waits for the reset.
+            calls.add(client.send(HttpRequest.newBuilder(endpoint(service[0], "/bucket/a.txt")).GET()
+                .timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+          } catch (IOException e) {
+            calls.add(e);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            calls.add(e);
+          }
+        }))
+        .build();
+    service[0] = localS3;
+    localS3.start();
+    try {
+      CompletableFuture<HttpResponse<String>> put = client.sendAsync(
+          HttpRequest.newBuilder(endpoint(localS3, "/bucket/a.txt")).PUT(HttpRequest.BodyPublishers.ofString("a"))
+              .timeout(Duration.ofSeconds(30)).build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertTrue(listening.await(10, TimeUnit.SECONDS), "The listener hears of the object.");
+
+      CompletableFuture<Void> reset = CompletableFuture.runAsync(localS3::reset);
+      // Done while the listener still runs on the thread of the request, rather than once the listener is done.
+      reset.get(10, TimeUnit.SECONDS);
+
+      call.countDown();
+      HttpResponse<String> response = put.get(20, TimeUnit.SECONDS);
+      assertEquals(200, response.statusCode(), response.body());
+      assertEquals(List.of(404), calls, "The listener found the service reset, without the object.");
+    } finally {
+      call.countDown();
+      localS3.shutdown();
+    }
+  }
+
+  /**
+   * A listener that runs on the thread of a request may reset the service: it runs once the request no longer holds a
+   * reset off, so the reset doesn't wait for the request, i.e. for itself.
+   */
+  @Test
+  void aListenerOnTheThreadOfARequestMayResetTheService() throws Exception {
     List<Throwable> failures = new CopyOnWriteArrayList<>();
     LocalS3[] service = new LocalS3[1];
     LocalS3 localS3 = LocalS3.builder().port(-1).mode(LocalS3Mode.IN_MEMORY)
@@ -136,7 +190,7 @@ class LocalS3ResetTest {
           if (change.type() == S3ChangeType.OBJECT_CREATED) {
             try {
               service[0].reset();
-            } catch (IllegalStateException e) {
+            } catch (RuntimeException e) {
               failures.add(e);
             }
           }
@@ -151,8 +205,11 @@ class LocalS3ResetTest {
           HttpResponse.BodyHandlers.ofString());
 
       assertEquals(200, put.statusCode(), put.body());
-      assertEquals(1, failures.size(), "The listener runs on the thread of the request, which can't reset.");
-      assertEquals(200, get(localS3, "/bucket/a.txt").statusCode(), "Nothing was reset.");
+      assertEquals(List.of(), failures, "The listener reset the service.");
+      assertEquals(404, get(localS3, "/bucket/a.txt").statusCode(), "The object was dropped by the reset.");
+      assertEquals(200, client.send(HttpRequest.newBuilder(endpoint(localS3, "/bucket"))
+          .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding())
+          .statusCode(), "The default bucket was created again.");
     } finally {
       localS3.shutdown();
     }

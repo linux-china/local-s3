@@ -114,7 +114,9 @@ visible where the operation is implemented.
   So `LocalS3` has one more lock around all of that: every request of its server holds it for reading while it is
   routed and handled (`RequestGate`), and the reset holds it for writing. The reset request `POST /_admin/reset` holds
   nothing, since it takes the lock itself. The changes that the reset makes are delivered once it releases the lock,
-  so a listener that calls the service over HTTP doesn't wait for the reset that waits for it.
+  so a listener that calls the service over HTTP doesn't wait for the reset that waits for it. The changes that a
+  request makes are delivered once the request releases the lock too, before its response is written: a listener on
+  the thread of the request that calls the service over HTTP would otherwise hold off a reset that the call waits for.
 
 ### Why a bucket lock, and not a lock per key
 
