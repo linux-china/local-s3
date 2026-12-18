@@ -466,6 +466,20 @@ class StaticWebsiteIntegrationTest {
       assertEquals(200, response.statusCode());
       assertTrue(response.body().contains("<ListBucketResult"), response.body());
     }
+
+    @Test
+    void anUnsignedListingOfAPublicBucketIsRejectedByAServiceWithCredentials() throws Exception {
+      start(authenticated().build());
+      s3.createBucket(b -> b.bucket("listable"));
+      put("listable", "a.txt", "a");
+      s3.putBucketAcl(b -> b.bucket("listable").acl(BucketCannedACL.PUBLIC_READ));
+
+      HttpResponse<String> response = get("/listable");
+      assertEquals(403, response.statusCode());
+      assertFalse(response.body().contains("a.txt"), response.body());
+      // The object itself is public.
+      assertEquals(200, get("/listable/a.txt").statusCode());
+    }
   }
 
 }

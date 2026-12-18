@@ -38,7 +38,8 @@ test relies on one of them; such a test has to run against Amazon S3.
 |---|---|---|
 | `PutBucketLifecycleConfiguration` | Stored; applied when a test asks, with `POST /_admin/lifecycle` or `LocalS3#applyLifecycle`, or on a schedule that is off by default | Amazon S3 applies the rules by itself, once a day. See [lifecycle configuration](#lifecycle-configuration) |
 | `PutBucketNotificationConfiguration` | Stored and returned as put; the ARNs aren't checked | No event reaches SNS, SQS, Lambda or EventBridge; use a [change listener](#change-events) instead |
-| `PutBucketAcl`, `PutObjectAcl`, `x-amz-acl`, `x-amz-grant-*` | Stored and returned | Not enforced against signed requests; only a public `READ` opens a bucket to anonymous [website](#which-buckets-are-public) reads. See [access control lists](#access-control-lists) |
+| `PutBucketAcl`, `PutObjectAcl` | Stored and returned; a bucket or object that was never given an ACL answers no grants | Not enforced against signed requests; only a public `READ` opens a bucket to anonymous [website](#which-buckets-are-public) reads, not to an anonymous listing. Amazon S3 answers the owner's `FULL_CONTROL` for an ACL that was never put. See [access control lists](#access-control-lists) |
+| `x-amz-acl`, `x-amz-grant-*` of `CreateBucket`, `PutObject`, `CopyObject`, `CreateMultipartUpload` | Ignored, without being checked | The bucket or object gets no ACL, so a bucket created with `public-read` isn't public. See [access control lists](#access-control-lists) |
 | `PutBucketPolicy`, `PutPublicAccessBlock` | Stored and returned; a policy that isn't a JSON object with a `Statement` (an object or an array) is rejected with `400 MalformedPolicy` | Not enforced against signed requests; only an `Allow` of `s3:GetObject` to `*` opens a bucket to anonymous [website](#which-buckets-are-public) reads, and conditions aren't evaluated. `GetBucketPolicyStatus` answers `IsPublic` for any policy, unless `BlockPublicPolicy` or `RestrictPublicBuckets` is set |
 | `PutBucketOwnershipControls` | Stored and returned | ACLs keep working under `BucketOwnerEnforced` |
 | `PutBucketAbac` | Stored and returned; `Disabled` until put | No access is decided by the tags of a bucket |
@@ -132,10 +133,16 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   `LOCAL_S3_ACCEPT_CHUNKED_UPLOADS=false` or `local-s3.accept-chunked-uploads=false` answer `411` like Amazon S3, e.g.
   to test that a client declares the length of what it uploads. The `aws-chunked` bodies of the AWS SDKs declare their
   length in `x-amz-decoded-content-length` and aren't affected.
-+ The tags of an object, of `PutObjectTagging`, `x-amz-tagging` or a copy, are within the
++ The tags of `PutObjectTagging` are within the
   [limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-tagging.html) of Amazon S3: at most 10, each
   with a unique key of 1 to 128 characters and a value of at most 256; otherwise `400 InvalidTag`, and the object keeps
   the tags it has.
++ The `x-amz-tagging` header of `PutObject`, `CreateMultipartUpload` or a `CopyObject` with
+  `x-amz-tagging-directive: REPLACE` is held to the same number of tags and lengths of keys and values, but a header
+  past them answers `400 InvalidArgument`, like one that isn't URL-encoded tags, and **its keys aren't checked to be
+  unique**: `a=1&b=2&a=3` is stored with both tags `a`. Which errors Amazon S3 answers to such a header hasn't been
+  checked against it, so a test that relies on them has to run against Amazon S3. The `tagging` field of a form upload
+  isn't checked at all.
 + The tags of an `x-amz-tagging` header, of `PutObject`, `CreateMultipartUpload` or a `CopyObject` with
   `x-amz-tagging-directive: REPLACE`, are kept, and answered by `GetObjectTagging`, in the order of their keys, which is
   the order objects are listed in. Amazon S3 doesn't keep the order of the header either, and documents none. The tags
@@ -604,6 +611,13 @@ requests that carry no credentials. Like Amazon S3, a request gives the ACL in e
   `x-amz-grant-full-control`, each a comma-separated list of grantees: `id="..."`, `uri="..."` or `emailAddress="..."`.
 + **An `AccessControlPolicy` document** in the body.
 
+Only `PutBucketAcl` and `PutObjectAcl` set an ACL. The `x-amz-acl` and `x-amz-grant-*` headers of `CreateBucket`,
+`PutObject`, `CopyObject` and `CreateMultipartUpload`, and the `acl` field of a
+[form upload](#browser-form-uploads-post-object), are accepted and ignored, without being checked: a bucket created
+with `public-read` isn't [public](#which-buckets-are-public) until a `PutBucketAcl` makes it so. A bucket or an object
+that was never given an ACL answers `GetBucketAcl` and `GetObjectAcl` with its owner and no grants, where Amazon S3
+answers the owner's `FULL_CONTROL`.
+
 An ACL of headers keeps the owner that the bucket or object has. The rejected requests:
 
 | Request | Error |
@@ -647,8 +661,13 @@ before:
   itself, e.g. `?v=3` of a cache-busting link, is ignored, like Amazon S3 ignores it;
 + the bucket **allows anonymous reads** of the key, see below.
 
-The one request such a bucket keeps the S3 semantics of is its root: with no index document to serve in its place,
-`GET /my-site` is answered by `ListObjects`, so an unsigned listing of a public bucket still works.
+The one request such a bucket keeps the S3 semantics of is its root, when the bucket has no website configuration and
+no index document to serve in its place: `GET /my-site` is then answered by `ListObjects`, which is verified like every
+request of the S3 API. A service with credentials answers an unsigned listing with `403 AccessDenied`, even of a
+public bucket or when every bucket is served, so that a public bucket doesn't list its objects to anyone who reaches the
+port; a service without credentials answers every request, so its listing needs no signature. **Amazon S3 differs**:
+an ACL that grants the `AllUsers` group `READ`, e.g. `public-read`, lets an unsigned request list the bucket, and so
+does a policy that allows `s3:ListBucket` to every principal.
 
 ### Which buckets are public
 
@@ -661,6 +680,10 @@ bucket doesn't take it away:
   ```java
   s3.putBucketAcl(b -> b.bucket("my-site").acl(BucketCannedACL.PUBLIC_READ));
   ```
+
+  It takes a `PutBucketAcl`: the `x-amz-acl` of `CreateBucket`, e.g. of
+  `createBucket(b -> b.bucket("my-site").acl(BucketCannedACL.PUBLIC_READ))`, is ignored, see
+  [access control lists](#access-control-lists).
 
 + its **bucket policy** allows `s3:GetObject` of the key to every principal:
 

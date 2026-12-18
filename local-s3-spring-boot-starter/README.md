@@ -300,9 +300,10 @@ local-s3:
     error-document: error.html
 ```
 
-A bucket is public once its ACL grants the `AllUsers` group `READ`, e.g. with the `public-read` canned ACL, or its
-bucket policy allows `s3:GetObject` to every principal. `all-buckets: true` serves every bucket without publishing it,
-which is handy while developing a page locally and lets an unsigned request read any object of the service.
+A bucket is public once its ACL grants the `AllUsers` group `READ`, e.g. a `PutBucketAcl` with the `public-read`
+canned ACL (the `x-amz-acl` of `CreateBucket` is ignored), or its bucket policy allows `s3:GetObject` to every
+principal. `all-buckets: true` serves every bucket without publishing it, which is handy while developing a page
+locally and lets an unsigned request read any object of the service.
 
 ## Features
 
