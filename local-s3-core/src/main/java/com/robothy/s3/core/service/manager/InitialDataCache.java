@@ -41,9 +41,10 @@ final class InitialDataCache implements CopyBudget {
   static final int DEFAULT_MAX_ENTRIES = 1024;
 
   /**
-   * The default max number of bytes of the copies of objects
+   * The default max number of bytes of the copies of objects. Fixed rather than a share of the heap: the copies only
+   * save reads from the disk, and the {@code IN_MEMORY} content limit already claims a quarter of the heap.
    */
-  static final long DEFAULT_MAX_BYTES = 128 * 1024 * 1024; // Runtime.getRuntime().maxMemory() / 4;
+  static final long DEFAULT_MAX_BYTES = 128L * 1024 * 1024;
 
   /**
    * Environment variable, or system property, that configures the max number of data paths.

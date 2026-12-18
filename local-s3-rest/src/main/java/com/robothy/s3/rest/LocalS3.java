@@ -159,7 +159,7 @@ public class LocalS3 implements AutoCloseable {
      * paths whose metadata is kept, and the number of bytes of heap that the copies of the objects read from them take.
      * A copy that would exceed the bytes drops the least recently used data paths first, and an object that there is
      * still no room for is read from the disk instead of copied, so a large data path doesn't fill the heap. The
-     * limits default to 1024 data paths and a quarter of the max heap, or to the environment variables or system
+     * limits default to 1024 data paths and 128 MiB, or to the environment variables or system
      * properties {@code LOCAL_S3_INITIAL_DATA_CACHE_MAX_ENTRIES} and {@code LOCAL_S3_INITIAL_DATA_CACHE_MAX_BYTES},
      * e.g. {@code 512m}.
      *

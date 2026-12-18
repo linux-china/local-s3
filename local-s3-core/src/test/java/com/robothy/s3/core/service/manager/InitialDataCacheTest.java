@@ -15,6 +15,7 @@ import com.robothy.s3.core.storage.Storage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -29,6 +30,16 @@ import org.junit.jupiter.api.io.TempDir;
 class InitialDataCacheTest {
 
   private static final String BUCKET = "my-bucket";
+
+  @Test
+  void theDefaultLimitsAreTheOnesTheDocumentationStates() throws IOException {
+    String deployment = Files.readString(Path.of("..", "docs", "deployment.md"));
+    assertTrue(deployment.contains("| `LOCAL_S3_INITIAL_DATA_CACHE_MAX_ENTRIES` | `" + InitialDataCache.DEFAULT_MAX_ENTRIES + "` |"));
+    java.util.regex.Matcher bytes = java.util.regex.Pattern
+        .compile("\\| `LOCAL_S3_INITIAL_DATA_CACHE_MAX_BYTES` \\| `([^`]+)` \\|").matcher(deployment);
+    assertTrue(bytes.find(), "docs/deployment.md states the default of LOCAL_S3_INITIAL_DATA_CACHE_MAX_BYTES.");
+    assertEquals(InitialDataCache.parseBytes(bytes.group(1)), InitialDataCache.DEFAULT_MAX_BYTES);
+  }
 
   @Test
   void dropsTheLeastRecentlyUsedDataPathsToMakeRoomForACopy() {
