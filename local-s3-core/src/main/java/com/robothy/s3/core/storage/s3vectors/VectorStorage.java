@@ -7,7 +7,7 @@ import java.nio.FloatBuffer;
  * This interface only handles the storage of vector data (float arrays) 
  * and returns storage IDs for referencing the stored data.
  */
-public interface VectorStorage {
+public interface VectorStorage extends AutoCloseable {
 
   /**
    * Create an in-memory {@linkplain VectorStorage} implementation.
@@ -126,6 +126,15 @@ public interface VectorStorage {
    * @return the size in bytes, or -1 if not found
    */
   long getVectorDataSize(Long storageId);
+
+  /**
+   * Release what the storage holds open, e.g. the files that it writes vectors to. A storage that holds nothing open
+   * does nothing. The vectors stay readable, and a storage closed while changes are still being written goes on
+   * storing and deleting vectors, which costs it more than before.
+   */
+  @Override
+  default void close() {
+  }
 
 
 }

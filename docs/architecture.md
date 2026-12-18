@@ -293,7 +293,9 @@ records, and in memory in contiguous `float` arrays, so a query reads no file.
   change.
 + **`vectors-<d>.vec`**: a 16-byte header (magic `LS3VECTS`, format version, dimension) followed by records of
   `8 + 4·d` bytes, the storage ID and the `float32` values, little-endian. A record whose ID is `0` is free and reused.
-  A vector is written as a free record first and its ID last, so a crash never leaves a partial vector.
+  A vector is written as a free record first and its ID last, so a crash never leaves a partial vector. A writable
+  storage keeps each file open from its first write until the service is closed, so a `PutVectors` of many vectors
+  doesn't open the file once per vector.
 
 ### Layouts of earlier versions
 

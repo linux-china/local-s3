@@ -114,6 +114,11 @@ public final class TransactionalVectorStorage implements VectorStorage, StorageT
     return delegate.getVectorDataSize(storageId);
   }
 
+  @Override
+  public void close() {
+    delegate.close();
+  }
+
   private Transaction end() {
     Transaction current = transaction.get();
     if (current == null) {

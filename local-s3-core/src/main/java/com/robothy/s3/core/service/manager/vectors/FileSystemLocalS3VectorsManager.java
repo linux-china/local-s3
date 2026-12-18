@@ -41,6 +41,8 @@ final class FileSystemLocalS3VectorsManager implements LocalS3VectorsManager {
 
   private final MetadataStore<VectorBucketMetadata> metadataStore;
 
+  private final VectorStorage vectorStorage;
+
   private final S3VectorsService s3VectorsService;
 
   FileSystemLocalS3VectorsManager(Path dataPath, PersistencePolicy persistencePolicy) {
@@ -57,6 +59,7 @@ final class FileSystemLocalS3VectorsManager implements LocalS3VectorsManager {
     // writes are deleted if it fails.
     TransactionalVectorStorage vectorStorage = new TransactionalVectorStorage(
         VectorStorage.createFileSystem(LocalS3VectorsManager.vectorStorageDirectory(dataPath)));
+    this.vectorStorage = vectorStorage;
     BucketGuard bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
         bucketName -> vectorsMetadata.getVectorBucketMetadata(bucketName).orElse(null), metadataStore, vectorStorage,
         this::reloadVectorBucketMetadata);
@@ -70,11 +73,17 @@ final class FileSystemLocalS3VectorsManager implements LocalS3VectorsManager {
 
   /**
    * Release the hold this manager has on the store of its data directory, which closes the store once the S3 buckets
-   * of the same directory have released it too. The service of the manager can't be used afterwards.
+   * of the same directory have released it too, and close the vector files. The service of the manager can't be used
+   * afterwards.
    */
   @Override
   public void close() {
-    localS3Store.close();
+    try {
+      // First, so that the deletions which the store held until it wrote their changes go through the open files.
+      localS3Store.close();
+    } finally {
+      vectorStorage.close();
+    }
   }
 
   /**

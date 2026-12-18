@@ -93,4 +93,13 @@ class LayeredVectorStorage implements VectorStorage {
     return storageId != null && deletedFromBack.contains(storageId);
   }
 
+  @Override
+  public void close() {
+    try {
+      front.close();
+    } finally {
+      back.close();
+    }
+  }
+
 }

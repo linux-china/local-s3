@@ -11,6 +11,8 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -24,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
@@ -40,8 +43,11 @@ import org.slf4j.LoggerFactory;
  * <p>Why:
  * <ul>
  *   <li>The files are read into memory rather than memory-mapped: on Windows a mapped file can't be deleted until the
- *   mapping is garbage collected, and the storage is never closed, so the data directory of a stopped service couldn't
- *   be deleted.</li>
+ *   mapping is garbage collected, which closing the storage can't force, so the data directory of a stopped service
+ *   couldn't be deleted.</li>
+ *   <li>Each file is written through one channel, opened on its first write and closed with the storage, rather than
+ *   one per vector: a {@code PutVectors} of 500 vectors would open and close the file 500 times, and as often again
+ *   when it replaces or deletes them.</li>
  *   <li>A vector is written as a free record first and its storage ID last, so a crash leaves the whole vector or a free
  *   record, never a partial one.</li>
  *   <li>The per-vector files of a LocalS3 before 2.5 are imported, then deleted, so a crash meanwhile leaves every vector
@@ -96,6 +102,17 @@ class FileSystemVectorStorage implements VectorStorage {
   private final Map<Long, Slot> slots = new HashMap<>();
 
   private final Map<Integer, Column> columns = new HashMap<>();
+
+  /**
+   * Whether the storage is closed: a write that comes later, e.g. the deletion of a vector that a {@code FAST} store
+   * held until it wrote the change, goes through a channel of its own, which it closes.
+   */
+  private volatile boolean closed;
+
+  /**
+   * The number of channels opened to write the vector files; for tests.
+   */
+  private final AtomicLong channelsOpened = new AtomicLong();
 
   /**
    * Create a {@linkplain FileSystemVectorStorage} and load the vectors of its directory.
@@ -311,16 +328,89 @@ class FileSystemVectorStorage implements VectorStorage {
     ByteBuffer record = ByteBuffer.allocate(column.recordBytes()).order(ByteOrder.LITTLE_ENDIAN);
     record.putLong(FREE);
     record.asFloatBuffer().put(vectorData);
-    try (FileChannel channel = FileChannel.open(column.file, StandardOpenOption.WRITE)) {
-      writeFully(channel, record.clear(), column.offset(slot.record()));
-      writeFully(channel, storageIdBuffer(storageId), column.offset(slot.record()));
-    }
+    ByteBuffer id = storageIdBuffer(storageId);
+    long offset = column.offset(slot.record());
+    write(column, channel -> {
+      writeFully(channel, record.clear(), offset);
+      writeFully(channel, id.clear(), offset);
+    });
     System.arraycopy(vectorData, 0, slot.values(), slot.offset(), vectorData.length);
   }
 
   private void writeStorageId(Slot slot, long storageId) throws IOException {
-    try (FileChannel channel = FileChannel.open(slot.column().file, StandardOpenOption.WRITE)) {
-      writeFully(channel, storageIdBuffer(storageId), slot.column().offset(slot.record()));
+    ByteBuffer id = storageIdBuffer(storageId);
+    long offset = slot.column().offset(slot.record());
+    write(slot.column(), channel -> writeFully(channel, id.clear(), offset));
+  }
+
+  /**
+   * Write to the file of a column through the channel it keeps open. The write only puts whole buffers at positions,
+   * so it is made again in full if the channel is closed under it.
+   *
+   * <p>A channel is closed by an interrupt of any thread that writes through it. The interrupted thread's write fails,
+   * as it did through a channel of its own; the others write again through a channel of their own, and the next write
+   * opens the shared one again.
+   */
+  private void write(Column column, ChannelWrite write) throws IOException {
+    FileChannel shared = closed ? null : column.channel(this::openChannel);
+    if (shared != null) {
+      try {
+        write.to(shared);
+        return;
+      } catch (ClosedByInterruptException e) {
+        throw e;
+      } catch (ClosedChannelException _) {
+        // Closed by another thread, which was interrupted, or which closed the storage.
+      }
+    }
+    try (FileChannel own = openChannel(column.file)) {
+      write.to(own);
+    }
+  }
+
+  private FileChannel openChannel(Path file) throws IOException {
+    channelsOpened.incrementAndGet();
+    return FileChannel.open(file, StandardOpenOption.WRITE);
+  }
+
+  /**
+   * The number of channels opened so far to write the vector files; for tests.
+   */
+  long channelsOpened() {
+    return channelsOpened.get();
+  }
+
+  /**
+   * Close the channels of the vector files. A vector that is stored or deleted later is still written, through a
+   * channel of its own: a {@code FAST} store holds the deletions of a change until it has written it, which may be once
+   * the service that made it is closed.
+   *
+   * @throws UncheckedIOException if a channel can't be closed.
+   */
+  @Override
+  public void close() {
+    closed = true;
+    List<Column> open;
+    lock.readLock().lock();
+    try {
+      open = new ArrayList<>(columns.values());
+    } finally {
+      lock.readLock().unlock();
+    }
+    IOException failure = null;
+    for (Column column : open) {
+      try {
+        column.closeChannel();
+      } catch (IOException e) {
+        if (failure == null) {
+          failure = e;
+        } else {
+          failure.addSuppressed(e);
+        }
+      }
+    }
+    if (failure != null) {
+      throw new UncheckedIOException("Failed to close the vector files of " + storageDirectory, failure);
     }
   }
 
@@ -554,6 +644,26 @@ class FileSystemVectorStorage implements VectorStorage {
   }
 
   /**
+   * A write to a vector file.
+   */
+  @FunctionalInterface
+  private interface ChannelWrite {
+
+    void to(FileChannel channel) throws IOException;
+
+  }
+
+  /**
+   * Opens the channel of a vector file.
+   */
+  @FunctionalInterface
+  private interface ChannelOpener {
+
+    FileChannel open(Path file) throws IOException;
+
+  }
+
+  /**
    * The vectors of a dimension: the records of its file, and their values in memory.
    */
   private static final class Column {
@@ -580,6 +690,16 @@ class FileSystemVectorStorage implements VectorStorage {
 
     private final ArrayDeque<Integer> freeRecords = new ArrayDeque<>();
 
+    /**
+     * The channel the file is written through; {@code null} until the first write. Guarded by this column.
+     */
+    private FileChannel channel;
+
+    /**
+     * Whether {@linkplain #closeChannel()} was called, after which no channel is kept. Guarded by this column.
+     */
+    private boolean channelClosed;
+
     private Column(int dimension, Path file) {
       this.dimension = dimension;
       this.file = file;
@@ -604,6 +724,30 @@ class FileSystemVectorStorage implements VectorStorage {
 
     private Slot slot(int record) {
       return new Slot(this, record, chunks.get(record / chunkVectors), record % chunkVectors * dimension);
+    }
+
+    /**
+     * The channel the file is written through, opened if there is none, or if the one there was closed by an interrupt.
+     *
+     * @return the channel; {@code null} once the channel of the column is closed.
+     */
+    private synchronized FileChannel channel(ChannelOpener opener) throws IOException {
+      if (channelClosed) {
+        return null;
+      }
+      if (channel == null || !channel.isOpen()) {
+        channel = opener.open(file);
+      }
+      return channel;
+    }
+
+    private synchronized void closeChannel() throws IOException {
+      channelClosed = true;
+      if (channel != null) {
+        FileChannel closing = channel;
+        channel = null;
+        closing.close();
+      }
     }
 
   }
