@@ -336,8 +336,8 @@ A header that isn't a non-negative number answers `400 InvalidArgument`.
   request, like Amazon S3. A copy that names no storage class has the
   [default storage class](#default-storage-class) of the destination bucket.
 + A copy of the current version of an object onto itself that changes nothing answers `400 InvalidRequest`, like
-  Amazon S3. Replacing the metadata or the tags, or setting the storage class, the encryption or the checksum algorithm,
-  is a change; a copy of an older version restores that version.
+  Amazon S3. Replacing the metadata or the tags, excluding the annotations, or setting the storage class, the
+  encryption or the checksum algorithm, is a change; a copy of an older version restores that version.
 + `CopyObject` copies the annotations of the source too, unless `x-amz-object-annotation-directive` is `EXCLUDE`; see
   [object annotations](#object-annotations).
 + A copy gets a checksum of the algorithm that the request names, or else of the algorithm of the source, computed from
@@ -397,6 +397,10 @@ larger, e.g. a `PutObjectTagging` or a `ListObjectsV2`, and the payloads of an `
 + `CopyObject` copies the annotations of the source version, payloads included, unless `x-amz-object-annotation-directive` (or a query
   parameter of the same name) is `EXCLUDE`; any value but `COPY` and `EXCLUDE` is `400 InvalidArgument`. A copy stored
   with a customer-provided key gets none. Like Amazon S3, `UploadPartCopy` doesn't copy them.
++ A copy of an object onto itself with `EXCLUDE` is a change, like replacing the tags, so it isn't answered
+  [`400 InvalidRequest`](#copies): it drops all the annotations of the object in one request, which no other operation
+  does. In a versioned bucket the copy is a new version, and the version copied keeps its annotations. Amazon S3
+  doesn't document whether it accepts this copy, and LocalS3 hasn't been checked against it.
 + `x-amz-request-payer` is accepted and ignored, and no `x-amz-replication-status` is answered: nothing is billed or
   replicated. The annotation table of S3 Metadata isn't offered, see [apis.md](apis.md#known-unimplemented-amazon-s3-apis).
 

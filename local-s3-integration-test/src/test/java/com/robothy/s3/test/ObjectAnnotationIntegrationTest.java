@@ -198,6 +198,24 @@ class ObjectAnnotationIntegrationTest {
     assertTrue(s3.listObjectAnnotations(b -> b.bucket(BUCKET).key("copy")).annotations().isEmpty());
   }
 
+  @LocalS3(buckets = BUCKET)
+  @Test
+  void aCopyOntoItselfThatExcludesAnnotationsDropsThemAll(S3Client s3) {
+    s3.putObject(b -> b.bucket(BUCKET).key("k"), RequestBody.fromString("x"));
+    s3.putObjectAnnotation(b -> b.bucket(BUCKET).key("k").annotationName("a"), RequestBody.fromString("1"));
+    s3.putObjectAnnotation(b -> b.bucket(BUCKET).key("k").annotationName("b"), RequestBody.fromString("2"));
+
+    S3Exception e = assertThrows(S3Exception.class, () -> s3.copyObject(b -> b.sourceBucket(BUCKET).sourceKey("k")
+        .destinationBucket(BUCKET).destinationKey("k").annotationDirective(AnnotationDirective.COPY)));
+    assertEquals(400, e.statusCode());
+    assertEquals("InvalidRequest", e.awsErrorDetails().errorCode());
+
+    s3.copyObject(b -> b.sourceBucket(BUCKET).sourceKey("k").destinationBucket(BUCKET).destinationKey("k")
+        .annotationDirective(AnnotationDirective.EXCLUDE));
+    assertTrue(s3.listObjectAnnotations(b -> b.bucket(BUCKET).key("k")).annotations().isEmpty());
+    assertEquals("x", s3.getObjectAsBytes(b -> b.bucket(BUCKET).key("k")).asUtf8String());
+  }
+
   @LocalS3(buckets = BUCKET, mode = LocalS3Mode.PERSISTENCE,
       dataPathSupplier = ObjectIntegrationTest.TempDataPathSupplier.class)
   @Test

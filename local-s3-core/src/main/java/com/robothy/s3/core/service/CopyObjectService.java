@@ -155,11 +155,14 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
     }
   }
 
+  // Excluding the annotations is a change, like replacing the tags, which the message of Amazon S3 doesn't name either:
+  // it is the only way to drop all of them at once. Unconfirmed on Amazon S3, see docs/semantics.md#object-annotations.
   private static boolean isCopyToItselfWithoutChanges(String bucket, String key, CopyObjectOptions options) {
     return bucket.equals(options.getSourceBucket()) && key.equals(options.getSourceKey())
         && options.getSourceVersion().isEmpty()
         && options.getMetadataDirective() != CopyObjectOptions.MetadataDirective.REPLACE
         && options.getTaggingDirective() != CopyObjectOptions.TaggingDirective.REPLACE
+        && options.getAnnotationDirective() != CopyObjectOptions.AnnotationDirective.EXCLUDE
         && Objects.isNull(options.getStorageClass())
         && Objects.isNull(options.getWebsiteRedirectLocation())
         && Objects.isNull(options.getChecksumAlgorithm())

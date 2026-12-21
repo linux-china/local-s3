@@ -13,6 +13,7 @@ import com.robothy.s3.core.exception.ObjectNotExistException;
 import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.exception.TotalSizeExceedException;
 import com.robothy.s3.core.model.ObjectLockMode;
+import com.robothy.s3.core.model.answers.CopyObjectAns;
 import com.robothy.s3.core.model.answers.ListObjectAnnotationsAns;
 import com.robothy.s3.core.model.answers.ObjectAnnotationAns;
 import com.robothy.s3.core.model.answers.PutObjectAns;
@@ -219,6 +220,32 @@ class ObjectAnnotationServiceTest extends LocalS3ServiceTestBase {
         .getAnnotations().isEmpty());
     assertEquals(S3ErrorCode.InvalidRequest, rejection(() -> objects.putObjectAnnotation(BUCKET, "sse-c",
         annotation("n", "v"))));
+  }
+
+  @Test
+  void aCopyOntoItselfThatExcludesThemDropsThemAll() {
+    LocalS3Manager manager = LocalS3Manager.createInMemoryS3Manager();
+    ObjectService objects = manager.objectService();
+    manager.bucketService().createBucket(BUCKET, null, true);
+    PutObjectAns annotated = put(objects, "k", "content");
+    objects.putObjectAnnotation(BUCKET, "k", annotation("a", "1"));
+    objects.putObjectAnnotation(BUCKET, "k", annotation("b", "2"));
+
+    // Copying the annotations onto the object they come from changes nothing.
+    assertEquals(S3ErrorCode.InvalidRequest, rejection(() -> objects.copyObject(BUCKET, "k", CopyObjectOptions
+        .builder().sourceBucket(BUCKET).sourceKey("k")
+        .annotationDirective(CopyObjectOptions.AnnotationDirective.COPY).build())));
+
+    CopyObjectAns bare = objects.copyObject(BUCKET, "k", CopyObjectOptions.builder().sourceBucket(BUCKET)
+        .sourceKey("k").annotationDirective(CopyObjectOptions.AnnotationDirective.EXCLUDE).build());
+    assertEquals(annotated.getEtag(), bare.getEtag());
+    ListObjectAnnotationsAns current = objects.listObjectAnnotations(BUCKET, "k",
+        ListObjectAnnotationsOptions.builder().build());
+    assertEquals(bare.getVersionId(), current.getVersionId());
+    assertTrue(current.getAnnotations().isEmpty());
+    // The version copied keeps its annotations.
+    assertEquals(2, objects.listObjectAnnotations(BUCKET, "k", ListObjectAnnotationsOptions.builder()
+        .versionId(annotated.getVersionId()).build()).getAnnotations().size());
   }
 
   @Test
