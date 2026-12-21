@@ -163,13 +163,18 @@ class LocalS3ContainerTest {
 
   @Test
   void answersAnHttpsEndpointForAServiceThatServesHttps() {
-    try (LocalS3Container container = new LocalS3Container("latest").withHttpPort(8080)) {
-      assertTrue(container.getEndpoint().startsWith("http://"), "Plain HTTP by default.");
-      assertTrue(container.getEndpoint().endsWith(":8080"));
+    // The inherited getHost() asks Docker for its host, and throws where there is no Docker daemon.
+    try (LocalS3Container container = new LocalS3Container("latest") {
+      @Override
+      public String getHost() {
+        return "localhost";
+      }
+    }.withHttpPort(8080)) {
+      assertEquals("http://localhost:8080", container.getEndpoint(), "Plain HTTP by default.");
       assertEquals(container.getEndpoint(), container.getEndpointUri().toString());
 
       container.withSelfSignedTls();
-      assertTrue(container.getEndpoint().startsWith("https://"));
+      assertEquals("https://localhost:8080", container.getEndpoint());
     }
   }
 

@@ -23,7 +23,14 @@ class LocalS3AwsConnectionDetailsFactoryTest {
 
   @Test
   void pointsAtAnIpAddressForTheAwsSdkToAddressBucketsByPath() {
-    try (LocalS3Container container = new LocalS3Container("latest").withHttpPort(8080)) {
+    // The inherited getHost() asks Docker for its host, and throws where there is no Docker daemon; localhost is the
+    // host name it reports for a local daemon.
+    try (LocalS3Container container = new LocalS3Container("latest") {
+      @Override
+      public String getHost() {
+        return "localhost";
+      }
+    }.withHttpPort(8080)) {
       URI endpoint = LocalS3AwsConnectionDetailsFactory.endpoint(container);
       assertEquals("http", endpoint.getScheme());
       assertEquals(8080, endpoint.getPort());
