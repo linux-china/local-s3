@@ -119,6 +119,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + `S3ErrorCode` drops the codes that LocalS3 never answers: `IllegalVersioningConfigurationException`, `InvalidSecurity`,
   `MaxMessageLengthExceeded`, `NoLoggingStatusForKey`, `OperationAborted`, `RequestTorrentOfBucketError`,
   `TooManyBuckets` and `UserKeyMustBeSpecified`.
++ `local-s3-datatypes` drops two classes that LocalS3 never used: `response.GetBucketResult`, the answer of the
+  `GetBucket` of S3 on Outposts, which LocalS3 doesn't implement, and `serializer.GranteeSerializer`, which no mapper
+  registered. Neither changes what the service answers.
 
 ### Added
 
