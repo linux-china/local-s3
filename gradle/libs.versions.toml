@@ -19,7 +19,7 @@ springBoot = "4.2.1"
 # Actuator health adapter is compiled against, and that the compatibility tests of the starter run on.
 springBoot3 = "3.5.16"
 springCloudAws = "4.2.2"
-micrometer = "1.18.0"
+micrometer = "1.18.1"
 duckdb="2.0.1.0"
 h2MvStore="2.6.260"
 iceberg="1.12.0"
