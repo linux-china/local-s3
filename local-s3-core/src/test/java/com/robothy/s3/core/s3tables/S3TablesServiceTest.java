@@ -870,6 +870,38 @@ class S3TablesServiceTest {
     assertTrue(second.path("continuationToken").isMissingNode());
   }
 
+  @Test
+  void a_page_size_outside_1_to_1000_is_refused_rather_than_clamped() {
+    String arn = createTableBucket("sized");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+    createTable(arn, "db", "t");
+
+    for (int size : new int[] {0, -1, 1001}) {
+      S3TablesException buckets = assertThrows(S3TablesException.class,
+          () -> s3Tables.listTableBuckets(null, null, size, null));
+      assertEquals(400, buckets.status(), "maxBuckets=" + size);
+      assertEquals("BadRequestException", buckets.errorType());
+      assertTrue(buckets.getMessage().contains("maxBuckets"), buckets.getMessage());
+      assertEquals(400, assertThrows(S3TablesException.class,
+          () -> s3Tables.listNamespaces(arn, null, null, size)).status(), "maxNamespaces=" + size);
+      assertEquals(400, assertThrows(S3TablesException.class,
+          () -> s3Tables.listTables(arn, null, null, null, size)).status(), "maxTables=" + size);
+    }
+
+    // The page size is checked before the table bucket is looked up, as Amazon checks its input first.
+    String missing = "arn:aws:s3tables:us-east-1:000000000000:bucket/missing";
+    assertEquals(400, assertThrows(S3TablesException.class,
+        () -> s3Tables.listNamespaces(missing, null, null, 0)).status());
+    assertEquals(400, assertThrows(S3TablesException.class,
+        () -> s3Tables.listTables(missing, null, null, null, 0)).status());
+
+    for (int size : new int[] {1, 1000}) {
+      assertEquals(1, s3Tables.listTableBuckets(null, null, size, null).path("tableBuckets").size());
+      assertEquals(1, s3Tables.listNamespaces(arn, null, null, size).path("namespaces").size());
+      assertEquals(1, s3Tables.listTables(arn, null, null, null, size).path("tables").size());
+    }
+  }
+
   private String createTableBucket(String name) {
     ObjectNode request = IcebergJson.newObject();
     request.put("name", name);

@@ -645,6 +645,15 @@ The token follows commits made over the Iceberg REST endpoint of the same table 
 moved without going through this API, the next read draws a new token, so a client still holding the one from before that
 commit loses rather than silently overwriting a commit it never saw.
 
+### Paging a listing
+
+`ListTableBuckets`, `ListNamespaces` and `ListTables` answer one page at a time, in name order (`ListTables` orders by
+namespace, then by name). `maxBuckets`, `maxNamespaces` and `maxTables` set the size of a page, and leaving one out
+gives a page of 1000. When entries are left over, the page carries a `continuationToken` that the client sends to get
+the next page. LocalS3 checks the page size against the range Amazon S3 Tables allows, 1 to 1000, so that a page size
+that works locally doesn't fail on AWS. A page size outside that range, e.g. `0` or `1001`, or one that isn't a
+number, is answered `400 BadRequestException`.
+
 ### Naming rules
 
 LocalS3 checks names against the

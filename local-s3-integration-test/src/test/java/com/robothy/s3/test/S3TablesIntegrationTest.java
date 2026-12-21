@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3tables.S3TablesClient;
+import software.amazon.awssdk.services.s3tables.model.BadRequestException;
 import software.amazon.awssdk.services.s3tables.model.ConflictException;
 import software.amazon.awssdk.services.s3tables.model.CreateTableResponse;
 import software.amazon.awssdk.services.s3tables.model.GetTableResponse;
@@ -151,6 +152,25 @@ class S3TablesIntegrationTest {
     tables.createNamespace(request -> request.tableBucketARN(arn).namespace("db"));
     assertThrows(ConflictException.class, () ->
         tables.createNamespace(request -> request.tableBucketARN(arn).namespace("db")));
+  }
+
+  @Test
+  void a_page_size_outside_1_to_1000_is_a_bad_request(S3TablesClient tables) {
+    String arn = tables.createTableBucket(request -> request.name("paging")).arn();
+    tables.createNamespace(request -> request.tableBucketARN(arn).namespace("db"));
+
+    BadRequestException none = assertThrows(BadRequestException.class,
+        () -> tables.listTableBuckets(request -> request.maxBuckets(0)));
+    assertEquals(400, none.statusCode());
+    assertThrows(BadRequestException.class, () -> tables.listTableBuckets(request -> request.maxBuckets(1001)));
+    assertThrows(BadRequestException.class,
+        () -> tables.listNamespaces(request -> request.tableBucketARN(arn).maxNamespaces(0)));
+    assertThrows(BadRequestException.class,
+        () -> tables.listTables(request -> request.tableBucketARN(arn).maxTables(1001)));
+
+    assertEquals(1, tables.listTableBuckets(request -> request.maxBuckets(1)).tableBuckets().size());
+    assertEquals(1, tables.listNamespaces(request -> request.tableBucketARN(arn).maxNamespaces(1000))
+        .namespaces().size());
   }
 
   @Test

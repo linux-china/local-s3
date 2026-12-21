@@ -84,7 +84,7 @@ public final class S3TablesService {
   /**
    * The largest page that a list operation answers, and the page it answers when the request asks for none.
    */
-  private static final int DEFAULT_PAGE_SIZE = 1000;
+  private static final int MAX_PAGE_SIZE = 1000;
 
   /**
    * The one type of maintenance that a table bucket has.
@@ -193,9 +193,11 @@ public final class S3TablesService {
    * @param type {@code customer} or {@code aws}; {@code null} for both. Every table bucket of LocalS3 is a
    *     {@code customer} one.
    * @return a {@code ListTableBucketsResponse}.
+   * @throws S3TablesException if the page size is out of range.
    */
   public ObjectNode listTableBuckets(@Nullable String prefix, @Nullable String continuationToken,
                                      @Nullable Integer maxBuckets, @Nullable String type) {
+    int limit = pageSize("maxBuckets", maxBuckets);
     List<TableBucketRecord> all = new ArrayList<>(store.listBuckets());
     all.sort(Comparator.comparing(TableBucketRecord::name));
     List<TableBucketRecord> matching = new ArrayList<>();
@@ -212,7 +214,6 @@ public final class S3TablesService {
       matching.add(record);
     }
 
-    int limit = pageSize(maxBuckets);
     ArrayNode buckets = IcebergJson.newArray();
     for (int i = 0; i < Math.min(limit, matching.size()); i++) {
       TableBucketRecord record = matching.get(i);
@@ -349,10 +350,11 @@ public final class S3TablesService {
    * @param continuationToken the token of the previous page; {@code null} for the first page.
    * @param maxNamespaces the largest page to answer; {@code null} for the default.
    * @return a {@code ListNamespacesResponse}.
-   * @throws S3TablesException if the table bucket doesn't exist.
+   * @throws S3TablesException if the page size is out of range, or the table bucket doesn't exist.
    */
   public ObjectNode listNamespaces(String tableBucketArn, @Nullable String prefix,
                                    @Nullable String continuationToken, @Nullable Integer maxNamespaces) {
+    int limit = pageSize("maxNamespaces", maxNamespaces);
     TableBucketRecord bucket = requireBucket(tableBucketArn);
     List<String> matching = new ArrayList<>();
     for (String name : namespaceNames(bucket)) {
@@ -365,7 +367,6 @@ public final class S3TablesService {
       matching.add(name);
     }
 
-    int limit = pageSize(maxNamespaces);
     ArrayNode namespaces = IcebergJson.newArray();
     for (int i = 0; i < Math.min(limit, matching.size()); i++) {
       namespaces.add(namespaceSummary(bucket, matching.get(i)));
@@ -473,10 +474,11 @@ public final class S3TablesService {
    * @param continuationToken the token of the previous page; {@code null} for the first page.
    * @param maxTables the largest page to answer; {@code null} for the default.
    * @return a {@code ListTablesResponse}.
-   * @throws S3TablesException if the table bucket, or the namespace, doesn't exist.
+   * @throws S3TablesException if the page size is out of range, or the table bucket, or the namespace, doesn't exist.
    */
   public ObjectNode listTables(String tableBucketArn, @Nullable String namespace, @Nullable String prefix,
                                @Nullable String continuationToken, @Nullable Integer maxTables) {
+    int limit = pageSize("maxTables", maxTables);
     TableBucketRecord bucket = requireBucket(tableBucketArn);
     if (namespace != null) {
       requireNamespace(bucket, namespace);
@@ -503,7 +505,6 @@ public final class S3TablesService {
       matching.add(table);
     }
 
-    int limit = pageSize(maxTables);
     ArrayNode tables = IcebergJson.newArray();
     for (int i = 0; i < Math.min(limit, matching.size()); i++) {
       TableAttributes table = matching.get(i);
@@ -1932,11 +1933,19 @@ public final class S3TablesService {
     return table.namespace() + '\u001F' + table.name();
   }
 
-  private static int pageSize(@Nullable Integer requested) {
-    if (requested == null || requested <= 0) {
-      return DEFAULT_PAGE_SIZE;
+  /**
+   * The page size a listing asked for. One out of range is refused rather than clamped, because Amazon refuses it and a
+   * client that gets away with it here would fail there.
+   */
+  private static int pageSize(String parameter, @Nullable Integer requested) {
+    if (requested == null) {
+      return MAX_PAGE_SIZE;
     }
-    return Math.min(requested, DEFAULT_PAGE_SIZE);
+    if (requested < 1 || requested > MAX_PAGE_SIZE) {
+      throw S3TablesException.badRequest("The parameter '" + parameter + "' must be from 1 to " + MAX_PAGE_SIZE
+          + "; got: " + requested + ".");
+    }
+    return requested;
   }
 
   private static String timestamp(long epochMillis) {
