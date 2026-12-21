@@ -238,7 +238,7 @@ It is evaluated after the other conditions of a read, so a `304` or a `412` stil
 + The parts are counted from 1 in the order of the content, whatever part numbers they were uploaded with, so a client
   that reads parts 1 to `x-amz-mp-parts-count` reads the whole object.
 + An object that wasn't uploaded in parts has a single part, all of its content; an empty part has no `Content-Range`.
-+ A part number beyond the parts answers `400 InvalidPartNumber`; `partNumber` together with `Range` answers
++ A part number beyond the parts answers `416 InvalidPartNumber`; `partNumber` together with `Range` answers
   `400 InvalidRequest`.
 + The checksum answered is the one of the part, of the algorithm of the object, with the checksum type of the object,
   e.g. `COMPOSITE`. A read of a `Range` answers no checksum, since the checksum is of the whole content.
@@ -416,7 +416,7 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   algorithm has, otherwise `400 InvalidRequest`; without a type, the algorithm's default, e.g. `COMPOSITE` for SHA-256.
   A part uploaded without a checksum, e.g. by `UploadPartCopy`, gets one of the algorithm of its upload, and a part
   with a checksum of another algorithm answers `400 InvalidRequest`.
-+ `UploadPartCopy` answers `400 InvalidCopySourceRange` for an `x-amz-copy-source-range` that goes beyond the end of
++ `UploadPartCopy` answers `400 InvalidRange` for an `x-amz-copy-source-range` that goes beyond the end of
   the source, which a read would clamp.
 + Every part that `CompleteMultipartUpload` names must have been uploaded, in ascending part numbers
   (`InvalidPartOrder`), with the entity tag that its upload answered (`InvalidPart`). The part sizes, the
