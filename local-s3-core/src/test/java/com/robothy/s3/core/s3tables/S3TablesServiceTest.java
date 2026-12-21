@@ -32,6 +32,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -185,6 +186,72 @@ class S3TablesServiceTest {
 
     // The ARN names the ID the service assigned, so it addresses the same table.
     assertEquals("orders", s3Tables.getTable(null, null, null, tableArn).path("name").asString());
+  }
+
+  @Test
+  void a_field_without_an_id_never_takes_the_id_of_another_field() {
+    String arn = createTableBucket("mixed");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+    // b leaves its id out, and its position is the id that a holds. Before, b took it, and the table was partitioned
+    // by b. Now b gets 3, the next free ID, and c, whose position b has just taken, gets 4.
+    createTable(arn, "db", "orders", """
+        {"iceberg":{"schema":{"fields":[
+          {"id":2,"name":"a","type":"long","required":true},
+          {"name":"b","type":"string"},
+          {"name":"c","type":"string"}]},
+         "partitionSpec":{"fields":[{"sourceId":2,"name":"a","transform":"identity"}]},
+         "writeOrder":{"fields":[
+           {"sourceId":4,"transform":"identity","direction":"asc","nullOrder":"nulls-first"}]}}}""");
+
+    JsonNode metadata = s3Tables.catalogOfWarehouse(arn)
+        .loadTable(IcebergIdentifier.of(List.of("db"), "orders"), false).path("metadata");
+    // The catalog re-assigns a, b and c to 1, 2 and 3.
+    JsonNode fields = metadata.path("schemas").get(0).path("fields");
+    assertEquals(List.of("a", "b", "c"), List.of(fields.get(0).path("name").asString(),
+        fields.get(1).path("name").asString(), fields.get(2).path("name").asString()));
+    assertEquals(1, metadata.path("partition-specs").get(0).path("fields").get(0).path("source-id").asInt(),
+        "Partitioned by a, as asked.");
+    assertEquals(3, metadata.path("sort-orders").get(0).path("fields").get(0).path("source-id").asInt(),
+        "Sorted by c.");
+  }
+
+  @Test
+  void fields_without_an_id_are_numbered_by_their_position() {
+    String arn = createTableBucket("positions");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+    createTable(arn, "db", "orders", """
+        {"iceberg":{"schema":{"fields":[
+          {"name":"a","type":"long","required":true},
+          {"name":"b","type":"string"}]},
+         "partitionSpec":{"fields":[{"sourceId":2,"name":"b","transform":"identity"}]}}}""");
+
+    JsonNode metadata = s3Tables.catalogOfWarehouse(arn)
+        .loadTable(IcebergIdentifier.of(List.of("db"), "orders"), false).path("metadata");
+    assertEquals(2, metadata.path("partition-specs").get(0).path("fields").get(0).path("source-id").asInt());
+  }
+
+  @Test
+  void two_fields_with_the_same_id_or_name_are_refused() {
+    String arn = createTableBucket("duplicates");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+
+    IcebergCatalogException sameId = assertThrows(IcebergCatalogException.class, () -> createTable(arn, "db", "ids", """
+        {"iceberg":{"schema":{"fields":[
+          {"id":1,"name":"a","type":"long"},
+          {"id":1,"name":"b","type":"string"}]}}}"""));
+    assertEquals(400, sameId.status());
+    assertEquals("Invalid schema: multiple fields for id 1", sameId.getMessage());
+
+    IcebergCatalogException sameName = assertThrows(IcebergCatalogException.class,
+        () -> createTable(arn, "db", "names", """
+            {"iceberg":{"schema":{"fields":[
+              {"name":"a","type":"long"},
+              {"name":"a","type":"string"}]}}}"""));
+    assertEquals(400, sameName.status());
+    assertEquals("Invalid schema: multiple fields for name a", sameName.getMessage());
+
+    // Neither left a table behind.
+    assertEquals(0, s3Tables.listTables(arn, null, null, null, null).path("tables").size());
   }
 
   @Test
@@ -816,10 +883,14 @@ class S3TablesServiceTest {
   }
 
   private ObjectNode createTable(String tableBucketArn, String namespace, String name) {
+    return createTable(tableBucketArn, namespace, name, SCHEMA);
+  }
+
+  private ObjectNode createTable(String tableBucketArn, String namespace, String name, String metadata) {
     ObjectNode request = IcebergJson.newObject();
     request.put("name", name);
     request.put("format", "ICEBERG");
-    request.set("metadata", IcebergJson.read(SCHEMA));
+    request.set("metadata", IcebergJson.read(metadata));
     return s3Tables.createTable(tableBucketArn, namespace, request);
   }
 

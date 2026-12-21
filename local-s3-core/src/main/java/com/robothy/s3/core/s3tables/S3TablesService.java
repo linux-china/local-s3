@@ -13,11 +13,13 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -1380,10 +1382,13 @@ public final class S3TablesService {
 
   /**
    * The Iceberg schema of the {@code schema} or the {@code schemaV2} of an {@code IcebergMetadata}. The fields of a
-   * {@code schema} carry their type as a string and may leave their ID out, which is then their position; the fields
-   * of a {@code schemaV2} carry a type that may itself be a struct, a list or a map, and are passed through as they
-   * came. The IDs are re-assigned by the catalog either way, see
-   * {@code com.robothy.s3.core.iceberg.FreshSchemaIds}.
+   * {@code schema} carry their type as a string and may leave their ID out; the fields of a {@code schemaV2} carry a
+   * type that may itself be a struct, a list or a map, and are passed through as they came. The IDs are re-assigned
+   * by the catalog either way, see {@code com.robothy.s3.core.iceberg.FreshSchemaIds}.
+   *
+   * <p>A field without an ID is given its position, unless another field of the schema already holds that ID, in
+   * which case it gets the next one that none does: a partition or a sort field names its column by ID, and an ID
+   * that two fields shared would point it at the wrong one. See {@code docs/data-tools.md#limits-1}.
    */
   private static ObjectNode icebergSchema(JsonNode metadata) {
     ObjectNode schema = IcebergJson.newObject();
@@ -1393,12 +1398,28 @@ public final class S3TablesService {
     JsonNode source = schemaV2 != null && schemaV2.isObject() ? schemaV2 : metadata.get("schema");
     int position = 1;
     if (source != null && source.isObject()) {
+      Set<Integer> taken = new HashSet<>();
+      for (JsonNode field : source.path("fields")) {
+        JsonNode id = field.get("id");
+        if (id != null && id.isIntegralNumber()) {
+          taken.add(id.asInt());
+        }
+      }
       for (JsonNode field : source.path("fields")) {
         if (!field.isObject()) {
           continue;
         }
         ObjectNode converted = IcebergJson.newObject();
-        converted.put("id", field.path("id").asInt(position));
+        JsonNode id = field.get("id");
+        if (id != null && id.isIntegralNumber()) {
+          converted.put("id", id.asInt());
+        } else {
+          int assigned = position;
+          while (!taken.add(assigned)) {
+            assigned++;
+          }
+          converted.put("id", assigned);
+        }
         converted.put("name", requireFieldName(field));
         converted.set("type", requireFieldType(field));
         converted.put("required", field.path("required").asBoolean(false));
