@@ -1,7 +1,7 @@
 [versions]
 logback = "1.6.10"
 # compatible with S3 Express
-awssdkS3 = "2.60.3"
+awssdkS3 = "2.61.4"
 jackson = "3.3.1"
 netty = "4.2.22.Final"
 junit5 = "6.1.3"
