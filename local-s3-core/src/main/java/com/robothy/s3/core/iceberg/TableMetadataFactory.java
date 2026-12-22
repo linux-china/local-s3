@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -69,7 +70,8 @@ final class TableMetadataFactory {
     if (schema == null || !schema.isObject()) {
       throw IcebergCatalogException.badRequest("Invalid create table request: schema is required.");
     }
-    ObjectNode properties = IcebergJson.objectOrEmpty(request.get("properties"));
+    IcebergMetadataValidator.requireSchema(schema, true);
+    ObjectNode properties = properties(request);
     int formatVersion = formatVersion(properties);
 
     ObjectNode metadata = IcebergJson.newObject();
@@ -83,8 +85,8 @@ final class TableMetadataFactory {
 
     ObjectNode currentSchema = (ObjectNode) schema.deepCopy();
     currentSchema.put("schema-id", 0);
-    ObjectNode spec = partitionSpec(request.get("partition-spec"));
-    ObjectNode sortOrder = sortOrder(request.get("write-order"));
+    ObjectNode spec = partitionSpec(IcebergMetadataValidator.optionalObject(request, "partition-spec"));
+    ObjectNode sortOrder = sortOrder(IcebergMetadataValidator.optionalObject(request, "write-order"));
     // The IDs of a new table are the catalog's to assign, and the spec and the order follow the fields they sort and
     // partition by, so the three are numbered together.
     metadata.put("last-column-id", FreshSchemaIds.assign(currentSchema, spec, sortOrder));
@@ -138,15 +140,17 @@ final class TableMetadataFactory {
     metadata.put("format-version", 1);
     metadata.put("location", location);
 
+    IcebergMetadataValidator.requireSchema(schema, false);
     ObjectNode currentSchema = (ObjectNode) schema.deepCopy();
     currentSchema.put("schema-id", 0);
     metadata.set("schemas", IcebergJson.newArray().add(currentSchema));
 
+    IcebergMetadataValidator.requireViewVersion(version);
     ObjectNode viewVersion = (ObjectNode) version.deepCopy();
     viewVersion.put("version-id", 1);
     viewVersion.put("schema-id", 0);
     IcebergMetadataUpdater.checkOneQueryPerDialect(viewVersion);
-    if (!viewVersion.has("timestamp-ms")) {
+    if (!viewVersion.hasNonNull("timestamp-ms")) {
       viewVersion.put("timestamp-ms", System.currentTimeMillis());
     }
     metadata.set("versions", IcebergJson.newArray().add(viewVersion));
@@ -159,7 +163,7 @@ final class TableMetadataFactory {
     versionLog.add(entry);
     metadata.set("version-log", versionLog);
 
-    metadata.set("properties", IcebergJson.objectOrEmpty(request.get("properties")));
+    metadata.set("properties", properties(request));
     return metadata;
   }
 
@@ -189,30 +193,18 @@ final class TableMetadataFactory {
   }
 
   /**
-   * Check that the {@code fields} of a partition spec are a list of objects, before their properties are read.
-   *
-   * @param fields the fields; missing or {@code null} for none.
-   * @throws IcebergCatalogException if they aren't.
+   * The properties of a create request, as strings whatever the request has, like those of a {@code set-properties}:
+   * Iceberg reads nothing else.
    */
-  static void requirePartitionFields(JsonNode fields) {
-    if (fields.isMissingNode() || fields.isNull()) {
-      return;
-    }
-    if (!fields.isArray()) {
-      throw IcebergCatalogException.badRequest("Invalid partition spec: fields must be a list, not " + fields + ".");
-    }
-    for (JsonNode field : fields) {
-      if (!field.isObject()) {
-        throw IcebergCatalogException.badRequest("Invalid partition spec: a field must be an object, not " + field
-            + ".");
-      }
-    }
+  private static ObjectNode properties(ObjectNode request) {
+    return IcebergJson.fromStringMap(
+        IcebergJson.toStringMap(IcebergMetadataValidator.optionalObject(request, "properties")));
   }
 
   /**
    * Give every field of a partition spec that has no {@code field-id} one that no field of the spec holds.
    *
-   * @param fields the fields, which {@linkplain #requirePartitionFields} accepts and this modifies.
+   * @param fields the fields, which {@linkplain IcebergMetadataValidator} accepts and this modifies.
    * @param first the lowest ID to give.
    * @throws IcebergCatalogException if two fields hold the same ID.
    */
@@ -242,17 +234,14 @@ final class TableMetadataFactory {
    * @param requested the {@code partition-spec} of the request; {@code null} for none.
    * @return the spec, with its {@code spec-id} and the field IDs of its fields assigned.
    */
-  private static ObjectNode partitionSpec(JsonNode requested) {
+  private static ObjectNode partitionSpec(@Nullable JsonNode requested) {
     ObjectNode spec = IcebergJson.newObject();
     spec.put("spec-id", 0);
     ArrayNode fields = IcebergJson.newArray();
-    if (requested != null && requested.isObject()) {
-      JsonNode requestedFields = requested.path("fields");
-      requirePartitionFields(requestedFields);
-      if (requestedFields.isArray()) {
-        requestedFields.forEach(field -> fields.add(field.deepCopy()));
-        assignPartitionFieldIds(fields, PARTITION_FIELD_ID_START);
-      }
+    if (requested != null && requested.hasNonNull("fields")) {
+      IcebergMetadataValidator.requirePartitionSpec(requested);
+      requested.path("fields").forEach(field -> fields.add(field.deepCopy()));
+      assignPartitionFieldIds(fields, PARTITION_FIELD_ID_START);
     }
     spec.set("fields", fields);
     return spec;
@@ -281,13 +270,11 @@ final class TableMetadataFactory {
    * @param requested the {@code write-order} of the request; {@code null} for none.
    * @return the sort order.
    */
-  private static ObjectNode sortOrder(JsonNode requested) {
+  private static ObjectNode sortOrder(@Nullable JsonNode requested) {
     ArrayNode fields = IcebergJson.newArray();
-    if (requested != null && requested.isObject()) {
-      JsonNode requestedFields = requested.get("fields");
-      if (requestedFields != null && requestedFields.isArray()) {
-        requestedFields.forEach(field -> fields.add(field.deepCopy()));
-      }
+    if (requested != null && requested.hasNonNull("fields")) {
+      IcebergMetadataValidator.requireSortOrder(requested);
+      requested.path("fields").forEach(field -> fields.add(field.deepCopy()));
     }
     ObjectNode order = IcebergJson.newObject();
     order.put("order-id", fields.isEmpty() ? 0 : 1);

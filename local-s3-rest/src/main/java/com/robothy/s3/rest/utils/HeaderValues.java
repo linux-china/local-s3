@@ -39,6 +39,24 @@ public final class HeaderValues {
   }
 
   /**
+   * Check a value that is about to be answered as a header, which carries the characters of ISO-8859-1: Netty would
+   * replace every other one with a {@code ?}.
+   *
+   * @param argumentName the name of the parameter that carries the value.
+   * @param value the value.
+   * @return the value.
+   * @throws LocalS3InvalidArgumentException if the value has a character that a header can't carry.
+   */
+  public static String requireHeaderValue(String argumentName, String value) {
+    requireNoControlCharacter(argumentName, value);
+    if (value.chars().anyMatch(c -> c > 0xFF)) {
+      throw new LocalS3InvalidArgumentException(argumentName, value,
+          "Header value cannot be represented using ISO-8859-1. Encode a file name as filename*=UTF-8''... instead.");
+    }
+    return value;
+  }
+
+  /**
    * A value as a header can carry it: each control character becomes a space, and the whitespace around the value, which
    * isn't part of the value of a header, is removed.
    *

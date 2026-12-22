@@ -262,19 +262,48 @@ public final class IcebergCatalogStore {
    * @throws IcebergCatalogException if its namespace doesn't exist.
    */
   public boolean putTableIfAbsent(IcebergTableRecord record) {
-    boolean created;
-    synchronized (namespaces) {
-      requireOpen();
-      List<String> namespace = record.namespace();
-      if (!namespace.isEmpty() && !namespaces.containsKey(IcebergIdentifier.namespaceKey(namespace))) {
-        throw IcebergCatalogException.noSuchNamespace(namespace);
-      }
-      created = tables.putIfAbsent(record.key(), JsonUtils.toJson(record)) == null;
-    }
+    boolean created = moveTable(null, record);
     if (created) {
       commit();
     }
     return created;
+  }
+
+  /**
+   * Create, replace or remove a table like {@linkplain #putTableIfAbsent}, {@linkplain #replaceTable} and
+   * {@linkplain #removeTable(IcebergTableRecord)} do, but leave the {@linkplain #commit()} to the caller, so that
+   * several moves are committed together.
+   *
+   * @param expected the record the caller read; {@code null} if the table must not exist.
+   * @param updated the record to leave, of the same table; {@code null} to remove it.
+   * @return {@code true} if the table was changed; {@code false} if it isn't as expected.
+   * @throws IcebergCatalogException if the namespace of a table to create doesn't exist.
+   */
+  boolean moveTable(@Nullable IcebergTableRecord expected, @Nullable IcebergTableRecord updated) {
+    if (expected == null) {
+      Objects.requireNonNull(updated, "updated");
+      synchronized (namespaces) {
+        requireOpen();
+        List<String> namespace = updated.namespace();
+        if (!namespace.isEmpty() && !namespaces.containsKey(IcebergIdentifier.namespaceKey(namespace))) {
+          throw IcebergCatalogException.noSuchNamespace(namespace);
+        }
+        return tables.putIfAbsent(updated.key(), JsonUtils.toJson(updated)) == null;
+      }
+    }
+    String updatedJson = updated == null ? null : JsonUtils.toJson(updated);
+    while (true) {
+      // Compared as values, not as the JSON of `expected`, so that a record written by an older LocalS3 can still be
+      // committed to.
+      String json = tables.get(expected.key());
+      if (json == null || !JsonUtils.fromJson(json, IcebergTableRecord.class).equals(expected)) {
+        return false;
+      }
+      if (updatedJson == null ? tables.remove(expected.key(), json)
+          : tables.replace(expected.key(), json, updatedJson)) {
+        return true;
+      }
+    }
   }
 
   /**
@@ -287,19 +316,11 @@ public final class IcebergCatalogStore {
    * @return {@code true} if the pointer was replaced; {@code false} if the table has changed or is gone.
    */
   public boolean replaceTable(IcebergTableRecord expected, IcebergTableRecord updated) {
-    String updatedJson = JsonUtils.toJson(updated);
-    while (true) {
-      // Compared as values, not as the JSON of `expected`, so that a record written by an older LocalS3 can still be
-      // committed to.
-      String json = tables.get(expected.key());
-      if (json == null || !JsonUtils.fromJson(json, IcebergTableRecord.class).equals(expected)) {
-        return false;
-      }
-      if (tables.replace(expected.key(), json, updatedJson)) {
-        commit();
-        return true;
-      }
+    boolean replaced = moveTable(expected, updated);
+    if (replaced) {
+      commit();
     }
+    return replaced;
   }
 
   /**
@@ -326,17 +347,11 @@ public final class IcebergCatalogStore {
    * @return {@code true} if it was removed; {@code false} if the table has changed or is gone.
    */
   public boolean removeTable(IcebergTableRecord expected) {
-    while (true) {
-      // Compared as values, like replaceTable.
-      String json = tables.get(expected.key());
-      if (json == null || !JsonUtils.fromJson(json, IcebergTableRecord.class).equals(expected)) {
-        return false;
-      }
-      if (tables.remove(expected.key(), json)) {
-        commit();
-        return true;
-      }
+    boolean removed = moveTable(expected, null);
+    if (removed) {
+      commit();
     }
+    return removed;
   }
 
   /**
@@ -436,10 +451,10 @@ public final class IcebergCatalogStore {
   }
 
   /**
-   * Commit the change, if the store commits every change; a {@code FAST} store leaves that to its background thread,
+   * Commit the changes, if the store commits every change; a {@code FAST} store leaves that to its background thread,
    * and an in-memory store writes nothing either way.
    */
-  private void commit() {
+  void commit() {
     if (localS3Store.commitsEveryChange()) {
       localS3Store.flush();
     }

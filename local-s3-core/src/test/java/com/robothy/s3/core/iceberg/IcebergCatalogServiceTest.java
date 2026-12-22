@@ -4,11 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.robothy.s3.core.service.manager.LocalS3Manager;
 import com.robothy.s3.core.service.manager.iceberg.LocalS3IcebergManager;
@@ -19,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.mockito.InOrder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -615,17 +623,98 @@ class IcebergCatalogServiceTest {
             {"requirements":[],"updates":[{"action":"set-properties","updates":{"winner":"true"}}]}"""), false);
       }
       return invocation.callRealMethod();
-    }).when(store).replaceTable(any(IcebergTableRecord.class), any(IcebergTableRecord.class));
+    }).when(store).moveTable(any(), any());
 
-    String change = """
-        {"identifier":{"namespace":["db"],"name":"%s"},"requirements":[],
-         "updates":[{"action":"set-properties","updates":{"k":"v"}}]}""";
-    assertThrows(IcebergCatalogException.class, () -> racing.commitTransaction(IcebergJson.read("""
-        {"table-changes":[%s,%s]}""".formatted(change.formatted("a"), change.formatted("b")))));
+    assertThrows(IcebergCatalogException.class, () -> racing.commitTransaction(transactionOverAAndB()));
 
     assertEquals(aBefore, metadataLocation(racing.loadTable(IcebergIdentifier.of(List.of("db"), "a"), false)));
     assertEquals(1, keysUnder(s3Manager, "db/a/metadata/").size(), "The rolled back file of a is deleted.");
     assertEquals(2, keysUnder(s3Manager, "db/b/metadata/").size(), "Only the create and the winner of b keep a file.");
+  }
+
+  @Test
+  void a_transaction_moves_every_pointer_back_whatever_failed() {
+    for (String failure : List.of("move", "write")) {
+      LocalS3Manager s3Manager = LocalS3Manager.createInMemoryS3Manager();
+      IcebergCatalogStore store = spy(IcebergCatalogStore.create(LocalS3Store.inMemory()));
+      IcebergCatalogService failing = catalogWithAAndB(s3Manager, store);
+      IcebergIdentifier a = IcebergIdentifier.of(List.of("db"), "a");
+      IcebergIdentifier b = IcebergIdentifier.of(List.of("db"), "b");
+      List<String> before = List.of(metadataLocation(failing.loadTable(a, false)),
+          metadataLocation(failing.loadTable(b, false)));
+
+      IllegalStateException full = new IllegalStateException("No space left on device");
+      if ("move".equals(failure)) {
+        doCallRealMethod().doThrow(full).doCallRealMethod().when(store).moveTable(any(), any());
+      } else {
+        doThrow(full).doCallRealMethod().when(store).commit();
+      }
+      assertSame(full, assertThrows(RuntimeException.class, () -> failing.commitTransaction(transactionOverAAndB())));
+
+      assertEquals(before, List.of(metadataLocation(failing.loadTable(a, false)),
+          metadataLocation(failing.loadTable(b, false))), "Failed to " + failure);
+      assertEquals(2, keysUnder(s3Manager, "db/").size(), "Only the creates keep a file.");
+      failing.commitTransaction(transactionOverAAndB());
+      assertEquals("v", failing.loadTable(b, false).at("/metadata/properties/k").asString());
+    }
+  }
+
+  /** MVStore writes the changes made so far with each commit, so a pointer that is committed alone can stay alone. */
+  @Test
+  void a_transaction_writes_its_pointers_together() {
+    IcebergCatalogStore store = spy(IcebergCatalogStore.create(LocalS3Store.inMemory()));
+    IcebergCatalogService transacting = catalogWithAAndB(LocalS3Manager.createInMemoryS3Manager(), store);
+    clearInvocations(store);
+
+    transacting.commitTransaction(transactionOverAAndB());
+
+    InOrder order = inOrder(store);
+    order.verify(store, times(2)).moveTable(any(), any());
+    order.verify(store).commit();
+    verify(store).commit();
+  }
+
+  /** MVStore closes itself when it fails to write: what it has in memory is read then, but can't be changed. */
+  @Test
+  void a_metadata_file_that_a_pointer_is_left_on_is_kept() {
+    IcebergCatalogStore store = spy(IcebergCatalogStore.create(LocalS3Store.inMemory()));
+    IcebergCatalogService closing = catalogWithAAndB(LocalS3Manager.createInMemoryS3Manager(), store);
+    IllegalStateException full = new IllegalStateException("No space left on device");
+    IllegalStateException closed = new IllegalStateException("This map is closed");
+
+    doThrow(full).when(store).commit();
+    doCallRealMethod().doCallRealMethod().doThrow(closed).when(store).moveTable(any(), any());
+    assertSame(full, assertThrows(RuntimeException.class, () -> closing.commitTransaction(transactionOverAAndB())));
+    for (String name : List.of("a", "b")) {
+      assertEquals("v", closing.loadTable(IcebergIdentifier.of(List.of("db"), name), false)
+          .at("/metadata/properties/k").asString());
+    }
+
+    doCallRealMethod().when(store).moveTable(any(), any());
+    IcebergIdentifier a = IcebergIdentifier.of(List.of("db"), "a");
+    assertSame(full, assertThrows(RuntimeException.class, () -> closing.updateTable(a, IcebergJson.read("""
+        {"requirements":[],"updates":[{"action":"set-properties","updates":{"k":"alone"}}]}"""), false)));
+    assertEquals("alone", closing.loadTable(a, false).at("/metadata/properties/k").asString());
+  }
+
+  private static IcebergCatalogService catalogWithAAndB(LocalS3Manager s3Manager, IcebergCatalogStore store) {
+    s3Manager.bucketService().createBucket("warehouse");
+    IcebergCatalogService service = new IcebergCatalogService(store, new IcebergMetadataFiles(
+        s3Manager.bucketService(), s3Manager.objectService()), "s3://warehouse/");
+    service.createNamespace(namespaceRequest("db"));
+    for (String name : List.of("a", "b")) {
+      service.createTable(List.of("db"), IcebergJson.read("""
+          {"name":"%s","schema":%s}""".formatted(name, SCHEMA)));
+    }
+    return service;
+  }
+
+  private static ObjectNode transactionOverAAndB() {
+    String change = """
+        {"identifier":{"namespace":["db"],"name":"%s"},"requirements":[],
+         "updates":[{"action":"set-properties","updates":{"k":"v"}}]}""";
+    return IcebergJson.read("""
+        {"table-changes":[%s,%s]}""".formatted(change.formatted("a"), change.formatted("b")));
   }
 
   private static List<String> keysUnder(LocalS3Manager s3Manager, String prefix) {

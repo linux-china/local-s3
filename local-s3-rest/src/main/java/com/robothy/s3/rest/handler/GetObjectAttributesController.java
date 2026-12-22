@@ -52,6 +52,9 @@ class GetObjectAttributesController implements RouterHttpRequestHandler {
     String bucket = RequestAssertions.assertBucketNameProvided(request);
     String key = RequestAssertions.assertObjectKeyProvided(request);
     Set<ObjectAttribute> attributes = parseAttributes(request);
+    int partNumberMarker = intHeaderOrDefault(request, AmzHeaderNames.X_AMZ_PART_NUMBER_MARKER, 0);
+    int maxParts = Math.min(intHeaderOrDefault(request, AmzHeaderNames.X_AMZ_MAX_PARTS, MAX_PARTS_LIMIT),
+        MAX_PARTS_LIMIT);
 
     GetObjectOptions options = GetObjectOptions.builder()
         .versionId(request.parameter("versionId").orElse(null))
@@ -69,7 +72,7 @@ class GetObjectAttributesController implements RouterHttpRequestHandler {
     } else {
       response.status(HttpResponseStatus.OK)
           .putHeader(HttpHeaderNames.CONTENT_TYPE.toString(), HttpHeaderValues.APPLICATION_XML)
-          .write(xmlMapper.writeValueAsString(result(request, attributes, object)));
+          .write(xmlMapper.writeValueAsString(result(attributes, object, partNumberMarker, maxParts)));
     }
 
     ResponseUtils.addDateHeader(response);
@@ -77,8 +80,8 @@ class GetObjectAttributesController implements RouterHttpRequestHandler {
     ResponseUtils.addServerHeader(response);
   }
 
-  private GetObjectAttributesResult result(RouterHttpRequest request, Set<ObjectAttribute> attributes,
-                                           GetObjectAns object) {
+  private GetObjectAttributesResult result(Set<ObjectAttribute> attributes, GetObjectAns object, int partNumberMarker,
+                                           int maxParts) {
     GetObjectAttributesResult.GetObjectAttributesResultBuilder result = GetObjectAttributesResult.builder();
     if (attributes.contains(ObjectAttribute.ETAG)) {
       // Unlike every other answer of Amazon S3, this one carries the entity tag without its quotes.
@@ -94,21 +97,17 @@ class GetObjectAttributesController implements RouterHttpRequestHandler {
       result.storageClass(SystemMetadata.storageClassOf(object.getSystemMetadata()));
     }
     if (attributes.contains(ObjectAttribute.OBJECT_PARTS)) {
-      result.objectParts(objectParts(request, object));
+      result.objectParts(objectParts(object, partNumberMarker, maxParts));
     }
     return result.build();
   }
 
   /** {@code null} if the object wasn't uploaded in parts, which leaves the element out of the answer. */
-  private GetObjectAttributesResult.ObjectParts objectParts(RouterHttpRequest request, GetObjectAns object) {
+  private GetObjectAttributesResult.ObjectParts objectParts(GetObjectAns object, int partNumberMarker, int maxParts) {
     List<ObjectPartMetadata> parts = object.getParts();
     if (Objects.isNull(parts) || parts.isEmpty()) {
       return null;
     }
-
-    int partNumberMarker = intHeaderOrDefault(request, AmzHeaderNames.X_AMZ_PART_NUMBER_MARKER, 0);
-    int maxParts = Math.min(intHeaderOrDefault(request, AmzHeaderNames.X_AMZ_MAX_PARTS, MAX_PARTS_LIMIT),
-        MAX_PARTS_LIMIT);
 
     List<GetObjectAttributesResult.Part> page = new ArrayList<>();
     for (ObjectPartMetadata part : parts) {

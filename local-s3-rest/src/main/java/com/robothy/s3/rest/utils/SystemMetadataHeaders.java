@@ -194,7 +194,7 @@ public final class SystemMetadataHeaders {
   }
 
   private static Optional<String> override(RouterHttpRequest request, String parameter) {
-    return request.parameter(parameter).map(value -> HeaderValues.requireNoControlCharacter(parameter, value));
+    return request.parameter(parameter).map(value -> HeaderValues.requireHeaderValue(parameter, value));
   }
 
 }

@@ -269,7 +269,7 @@ class MalformedRequestTest {
         s3Tables("CreateNamespace", "PUT", "/namespaces/" + TABLE_BUCKET, "{\"namespace\":[\"n#n\"]}"),
         table,
         s3Tables("RenameTable", "PUT", "/tables/" + TABLE_BUCKET + "/ns/t#n/rename",
-            "{\"newNamespaceName\":\"ns\",\"newName\":\"r#n\"}", table),
+            "{\"newNamespaceName\":\"ns\",\"newName\":\"r#n\",\"versionToken\":null}", table),
         s3Tables("PutTablePolicy", "PUT", "/tables/" + TABLE_BUCKET + "/ns/t#n/policy",
             "{\"resourcePolicy\":\"{}\"}", table),
         s3Tables("PutTableMaintenanceConfiguration", "PUT",
@@ -539,6 +539,19 @@ class MalformedRequestTest {
     HttpResponse<String> completed = s3("", "POST", upload, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber>"
         + etag + "</Part></CompleteMultipartUpload>").send();
     assertEquals(200, completed.statusCode(), completed.body());
+  }
+
+  /** The object wasn't uploaded in parts, so the answer has none that the headers would page. */
+  @ParameterizedTest
+  @ValueSource(strings = {"x-amz-max-parts", "x-amz-part-number-marker"})
+  void aBadPagingHeaderOfGetObjectAttributesIsAnErrorOfTheClient(String header) throws Exception {
+    s3("", "PUT", "/malformed/attributes", "x").send();
+    for (String value : List.of("zz", "-1", "1.5", "99999999999", "1")) {
+      HttpResponse<String> answer = new Request("", "GET", "/malformed/attributes?attributes",
+          Map.of("x-amz-object-attributes", "ETag", header, value), "", null).send();
+      assertEquals("1".equals(value) ? 200 : 400, answer.statusCode(), value + " -> " + answer.body());
+      assertEquals(!"1".equals(value), answer.body().contains("<Code>InvalidArgument</Code>"), answer.body());
+    }
   }
 
   /*

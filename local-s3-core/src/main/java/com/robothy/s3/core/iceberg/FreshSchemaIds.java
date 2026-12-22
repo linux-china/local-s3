@@ -100,8 +100,7 @@ final class FreshSchemaIds {
 
   /**
    * Assign the IDs that a type holds: a struct's fields, a list's element, or a map's key and value. A primitive type,
-   * which is a string rather than an object, holds none; nor does a type that LocalS3 doesn't know, e.g. one that a
-   * newer specification adds, which is carried through as it came.
+   * which is a string rather than an object, holds none.
    */
   private void assignType(@Nullable JsonNode type, @Nullable String path) {
     if (!(type instanceof ObjectNode object)) {
@@ -126,7 +125,7 @@ final class FreshSchemaIds {
         assignType(object.get("value"), value);
       }
       default -> {
-        // A type without fields of its own, e.g. variant.
+        // Refused by IcebergMetadataValidator.
       }
     }
   }

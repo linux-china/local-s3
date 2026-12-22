@@ -455,7 +455,18 @@ Currently aligned with **Iceberg 1.11.0** (spec v1, v2 and v3), and all of it th
 + the `field-id` of a partition field is **unique within its spec**, as the Iceberg specification requires: a create or
   an `add-spec` that gives two fields the same one is refused with `400 IllegalArgumentException`, and a field without
   one gets the lowest that no field of the spec holds, from `1000` in a new table and from `last-partition-id` + 1 in
-  an `add-spec`.
+  an `add-spec`;
++ what a request adds to the metadata is something that **Iceberg reads back**, otherwise it is refused with
+  `400 IllegalArgumentException`: an engine reads the metadata of a table as a whole, so one bad entry would leave the
+  table unloadable, for good. A schema, a partition spec, a sort order, a snapshot, a ref, a statistics file, an
+  encryption key and the version of a view must have the fields that Iceberg requires, each of its type: a snapshot `{}`,
+  a schema without `fields` and a snapshot ID in a string are refused. So are a column of a type that Iceberg doesn't
+  have, an identifier field that can't be one, and two partition fields of the same name. A type that a later version of
+  the specification adds is refused until LocalS3 knows it, like an update that it doesn't know. Not checked is
+  whether a transform applies to the type of its column, e.g. a `day` of a string, which Iceberg can't load either: its
+  client checks that before it sends a request, so only a handwritten one can get there.
+  `IcebergMetadataReadabilityTest` replaces each field of these in turn, and has the Iceberg library read whatever the
+  catalog still accepts.
 
 ### Limits
 
@@ -499,7 +510,10 @@ Currently aligned with **Iceberg 1.11.0** (spec v1, v2 and v3), and all of it th
   catalog can have any S3 request of this service signed. The payload is signed as `UNSIGNED-PAYLOAD`.
 + A multi-table transaction (`POST /v1/transactions/commit`) prepares every commit, then moves the pointers, rolling
   the moved ones back if one fails. The tables end up all committed or all unchanged, but a reader during those few
-  compare-and-sets can see part of it. A transaction with no `table-changes`, or with two changes to the same table,
+  compare-and-sets can see part of it. A `DURABLE` service writes the moved pointers to its data directory together, so
+  if that write fails, e.g. because the disk is full, none of them is there after a restart, unless another change was
+  written in between. Until the restart the catalog takes no further change, and its tables read as the failed
+  transaction left them. A transaction with no `table-changes`, or with two changes to the same table,
   gets `400 BadRequestException`: the changes of a table are prepared from the same base, so the second could only
   ever lose its compare-and-set to the first, and a client would retry it forever.
 + Dropping a table forgets it; the files stay in the bucket unless the drop asks for `purgeRequested=true`. Unlike
@@ -643,7 +657,8 @@ retries — which is what the `s3-tables-catalog` library does.
 
 `DeleteTable` and `RenameTable` honour an optional `versionToken` the same way, and atomically: the token is claimed
 before the table is dropped or renamed, so a delete or a rename racing a commit made with the same token loses with
-`409 ConflictException` rather than purging or moving the version that commit just wrote.
+`409 ConflictException` rather than purging or moving the version that commit just wrote. A `versionToken` of `RenameTable`
+that isn't a string is refused with `400 BadRequestException`, rather than taken for none.
 
 The token follows commits made over the Iceberg REST endpoint of the same table bucket as well: when a table's pointer
 moved without going through this API, the next read draws a new token, so a client still holding the one from before that
@@ -691,6 +706,10 @@ The rules of a table apply to the `newName` of `RenameTable` too, so a table can
   that is meant for a field without an `id` therefore relies on that rule, so give every field an `id` once any has
   one. Two fields with the same `id`, or the same name, are refused with `400 BadRequestException`, as the
   [built-in catalog](#what-it-is-checked-against) refuses them.
++ A `CreateTable` without `metadata` gets a table with an empty schema, but a `schema` must have `fields`. The schema, the
+  `partitionSpec` and the `writeOrder` are held to what Iceberg reads back, like in the
+  [built-in catalog](#what-it-is-checked-against): e.g. a `type` that Iceberg doesn't have, or two partition fields of the
+  same `name`, are refused with `400 BadRequestException`.
 + A field of the `partitionSpec` that leaves out its `fieldId` gets the lowest one from `1000` that no other field of
   the spec holds, wherever that field is in the list. Two fields with the same `fieldId` are refused with
   `400 BadRequestException`.

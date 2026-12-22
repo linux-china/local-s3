@@ -163,6 +163,12 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   an earlier version stored it, stays readable: each control character is answered as a space, as
   [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5) has a recipient read it, and the value without
   the whitespace around it.
++ **A `response-*` parameter of `GetObject` or `HeadObject` takes only the characters of ISO-8859-1**, since a header
+  carries no others: one with another character, e.g. a Chinese file name in `response-content-disposition`, answers
+  `400 InvalidArgument` rather than a header with a `?` for each of them. A download with such a name takes the
+  `filename*` of [RFC 6266](https://www.rfc-editor.org/rfc/rfc6266.html#section-5), which is ASCII:
+  `attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf`, URL-encoded again as the value of the parameter. The answer of
+  Amazon S3 to such a parameter hasn't been checked against it.
 + `DeleteObjects` takes 1 to 1000 objects, each with a `Key`, otherwise `400 MalformedXML`, and no object is deleted. An
   object that can't be deleted is reported as an `<Error>` of its own, with its S3 error, and the other objects are
   still deleted. An unexpected failure, e.g. an I/O error of the storage, fails the whole request with
@@ -191,7 +197,8 @@ once instead of retrying it like a `5xx`. A rejected request changes nothing.
 
 S3 Tables and the Iceberg REST catalog name the value, and its place in the request if no other place has the same
 value, e.g. `/updates/0/schema-id`. Some values of another type that can be read as the one of their field are accepted,
-like `"5"` for a number, though not among the values of a [vector](apis.md#supported-amazon-s3-vectors-apis).
+like `"5"` for a number, though not among the values of a [vector](apis.md#supported-amazon-s3-vectors-apis), nor in what
+a request adds to the [metadata of an Iceberg table](data-tools.md#what-it-is-checked-against).
 
 ## Conditional requests
 
@@ -355,7 +362,8 @@ thus answer `x-amz-checksum-crc64nvme` to a `GetObject` or `HeadObject` with `x-
 entirely, like Amazon S3. Its `ETag` is unquoted, unlike every other answer, and `Checksum` is left out for an object
 stored without one. `ObjectParts` is answered for an object uploaded in parts, paged by `x-amz-max-parts` (at most, and
 by default, 1000) and `x-amz-part-number-marker`; a part carries its checksum if it is of the algorithm of the object.
-A header that isn't a non-negative number answers `400 InvalidArgument`.
+Either of the two headers that isn't a non-negative number answers `400 InvalidArgument`, even if the answer has no
+`ObjectParts`.
 
 ## Copies
 
@@ -461,6 +469,8 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   (`InvalidPartOrder`), with the entity tag that its upload answered (`InvalidPart`). The part sizes, the
   [conditions](#conditional-requests) and `x-amz-mp-object-size` are checked as described above; an upload that fails
   any of them is kept with its parts, so it can be completed again or aborted.
++ A `<Part>` **without an `ETag`** is accepted, and stands for the part last uploaded under its number. Amazon S3 answers
+  such a request with `400 MalformedXML`, so a client that forgets the entity tags only fails there.
 + The parts aren't concatenated: the object references the stored parts, so completing an upload neither copies its
   content nor takes its space twice. The parts that the request doesn't name are deleted.
 + An upload created with a checksum algorithm gives the object a checksum of that algorithm and type: a `COMPOSITE`
@@ -1141,6 +1151,11 @@ doesn't notify of.
 | `OBJECT_ANNOTATION_PUT`, `OBJECT_ANNOTATION_DELETED` | `PutObjectAnnotation`, `DeleteObjectAnnotation` | `s3:ObjectAnnotation:Put`, `:Delete` | `key()`, `versionId()`, `size()`, `etag()`, `contentType()`, `userMetadata()` of the version; a delete of an annotation that the version doesn't have fires nothing |
 | `OBJECT_ACL_PUT` | `PutObjectAcl` | `s3:ObjectAcl:Put` | `key()`, `versionId()`, `size()`, `etag()`, `contentType()`, `userMetadata()` of the version |
 | `MULTIPART_UPLOAD_ABORTED` | `AbortMultipartUpload`, `LifecycleExpiration` | `null` | `key()`, `uploadId()`; fired only if the upload existed |
+
+**A request that changes nothing fires nothing**, although it succeeds: a delete of a key that doesn't exist, in a bucket
+that was never versioned, or of a version that is already gone. In a bucket whose versioning is enabled or suspended, a
+delete without a version ID adds a delete marker even for a key that doesn't exist, so it fires `OBJECT_DELETED`. Whether
+Amazon S3 sends an event for the delete of a key that doesn't exist hasn't been checked against it.
 
 Only a change of a bucket leaves `key()` `null`, which tells the two apart. `versionId()` is `null` if the bucket has
 never been versioned.

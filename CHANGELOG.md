@@ -547,6 +547,24 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + A `VirtualMachineError` that a change listener throws on the thread of the change, e.g. a `StackOverflowError`, no
   longer deletes the payloads of the annotations that `PutObjectAnnotation` or `CopyObject` just committed. Every later
   read of such an annotation, and every copy of its object, failed.
++ **The Iceberg REST catalog and S3 Tables refuse metadata that Iceberg can't read back**, e.g. a column of a type that
+  doesn't exist, a schema without `fields`, an empty snapshot or view version, or two partition fields of the same name,
+  with a `400`. They stored it, and no engine could load the table after that. A client that relied on it, e.g. with a
+  handwritten request that leaves out a field Iceberg requires, has to send the field; see
+  [what the catalog is checked against](docs/data-tools.md#what-it-is-checked-against). A `location` of a create and a
+  `versionToken` of `RenameTable` that isn't a string is refused as well: it was ignored, so the table was created
+  elsewhere, or renamed without the check.
++ **A multi-table transaction of the Iceberg REST catalog that can't be written to the disk is undone as a whole.** Each
+  pointer was committed on its own, and only a conflict rolled them back, so a disk that filled up in between left part
+  of the transaction in the data directory of a `PERSISTENCE` service.
++ A `response-*` parameter of `GetObject` or `HeadObject` with a character outside of ISO-8859-1, e.g. a Chinese file name
+  in `response-content-disposition`, answers `400 InvalidArgument`; the header was answered with a `?` for each. Use
+  `filename*=UTF-8''...` for such a name; see [request validation](docs/semantics.md#request-validation).
++ A delete of a key that doesn't exist, in a bucket that was never versioned, no longer delivers an `OBJECT_DELETED` to
+  the change listeners, like a delete of a version that doesn't exist; see
+  [change events](docs/semantics.md#change-events).
++ `GetObjectAttributes` with an `x-amz-max-parts` or `x-amz-part-number-marker` that isn't a non-negative number answers
+  `400 InvalidArgument` for every object, rather than only for one that was uploaded in parts.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

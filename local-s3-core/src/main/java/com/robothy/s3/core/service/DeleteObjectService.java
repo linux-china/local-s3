@@ -45,9 +45,10 @@ public interface DeleteObjectService extends LocalS3MetadataApplicable, StorageA
           bucketMetadata.getObjectMetadata(key).orElse(null));
       DeleteObjectAns ans;
       if (Objects.isNull(bucketMetadata.getVersioningEnabled())) {
-        if (Objects.nonNull(versionId) && !ObjectMetadata.NULL_VERSION.equals(versionId)) {
-          // Only the null version can exist here, so the version is already gone: the delete succeeds, like it does
-          // in a versioned bucket, and changes nothing to publish.
+        if (Objects.nonNull(versionId) && !ObjectMetadata.NULL_VERSION.equals(versionId)
+            || bucketMetadata.getObjectMetadata(key).isEmpty()) {
+          // Only the null version can exist here, so the key or the version is already gone: the delete succeeds, like
+          // it does in a versioned bucket, and changes nothing to publish.
           return DeleteObjectAns.builder().build();
         }
         ans = deleteObjectFromUnVersionedBucket(bucketMetadata, storage(), key, versionId);

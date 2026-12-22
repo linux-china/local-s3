@@ -99,6 +99,29 @@ class S3ChangeEventsTest extends LocalS3ServiceTestBase {
 
   @MethodSource("localS3Managers")
   @ParameterizedTest
+  void aDeleteOfAKeyThatDoesNotExistIsPublishedOnlyIfItAddsADeleteMarker(LocalS3Manager manager) {
+    List<S3Change> changes = new CopyOnWriteArrayList<>();
+    manager.addChangeListener(changes::add);
+    manager.bucketService().createBucket(BUCKET);
+    ObjectService objectService = manager.objectService();
+    changes.clear();
+
+    objectService.deleteObject(BUCKET, "missing.txt");
+    objectService.deleteObject(BUCKET, "missing.txt", "null");
+    objectService.deleteObjects(BUCKET, new DeleteObjectsRequest(List.of(new ObjectIdentifier("missing.txt", null)),
+        false));
+    assertEquals(List.of(), changes);
+
+    for (boolean enabled : new boolean[] {true, false}) {
+      manager.bucketService().setVersioningEnabled(BUCKET, enabled);
+      changes.clear();
+      objectService.deleteObject(BUCKET, "missing-" + enabled);
+      assertEquals(List.of("s3:ObjectRemoved:DeleteMarkerCreated"), changes.stream().map(S3Change::s3EventName).toList());
+    }
+  }
+
+  @MethodSource("localS3Managers")
+  @ParameterizedTest
   void carriesTheContentTypeAndTheUserMetadataOfTheVersion(LocalS3Manager manager) {
     List<S3Change> changes = new CopyOnWriteArrayList<>();
     manager.addChangeListener(changes::add);

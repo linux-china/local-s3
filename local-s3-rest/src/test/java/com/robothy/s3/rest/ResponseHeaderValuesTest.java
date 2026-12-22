@@ -8,6 +8,7 @@ import com.sun.management.UnixOperatingSystemMXBean;
 import java.io.ByteArrayInputStream;
 import java.lang.management.ManagementFactory;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -78,6 +79,29 @@ class ResponseHeaderValuesTest {
         assertTrue(rejected.body().contains("<ArgumentName>" + parameter + "</ArgumentName>"), rejected.body());
       }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "HEAD"})
+  void aResponseParameterTakesOnlyTheCharactersOfAHeader(String method) throws Exception {
+    String path = "/headers/stored?response-content-disposition=";
+
+    HttpResponse<String> rejected = send(method, path + encode("attachment; filename=\"\u62a5\u544a.pdf\""), Map.of(), "");
+    assertEquals(400, rejected.statusCode());
+    if ("GET".equals(method)) {
+      assertTrue(rejected.body().contains("<Code>InvalidArgument</Code>"), rejected.body());
+      assertTrue(rejected.body().contains("filename*=UTF-8''"), rejected.body());
+    }
+
+    for (String value : List.of("attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf", "attachment; filename=\"\u00fcber\"")) {
+      HttpResponse<String> answered = send(method, path + encode(value), Map.of(), "");
+      assertEquals(200, answered.statusCode());
+      assertEquals(value, answered.headers().firstValue("content-disposition").orElse(null));
+    }
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8);
   }
 
   @Test

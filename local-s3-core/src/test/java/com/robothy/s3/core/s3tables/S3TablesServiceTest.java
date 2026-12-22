@@ -1006,4 +1006,40 @@ class S3TablesServiceTest {
     return next;
   }
 
+  @Test
+  void a_create_that_iceberg_could_not_read_back_leaves_no_table() {
+    String arn = createTableBucket("strict");
+    s3Tables.createNamespace(arn, namespaceRequest("sales"));
+    for (String iceberg : List.of(
+        "\"schema\":{}", "\"schema\":[]", "\"schema\":{\"fields\":[\"a\"]}",
+        "\"schema\":{\"fields\":[{\"name\":\"a\",\"type\":\"nonsense\"}]}",
+        "\"schemaV2\":{\"type\":\"struct\"}",
+        "\"schema\":{\"fields\":[{\"name\":\"a\",\"type\":\"int\"}]},\"partitionSpec\":{\"fields\":["
+            + "{\"sourceId\":1,\"transform\":\"identity\",\"name\":\"p\"},"
+            + "{\"sourceId\":1,\"transform\":\"bucket[4]\",\"name\":\"p\"}]}",
+        "\"schema\":{\"fields\":[{\"name\":\"a\",\"type\":\"int\"}]},\"partitionSpec\":{\"fields\":\"a\"}",
+        "\"schema\":{\"fields\":[{\"name\":\"a\",\"type\":\"int\"}]},\"writeOrder\":{\"fields\":[{\"sourceId\":1,"
+            + "\"direction\":\"up\"}]}")) {
+      RuntimeException refused = assertThrows(RuntimeException.class,
+          () -> createTable(arn, "sales", "orders", "{\"iceberg\":{" + iceberg + "}}"));
+      int status = refused instanceof S3TablesException e ? e.status() : ((IcebergCatalogException) refused).status();
+      assertEquals(400, status, iceberg);
+      assertEquals(0, s3Tables.listTables(arn, null, null, null, null).path("tables").size(), iceberg);
+    }
+  }
+
+  @Test
+  void a_version_token_of_another_type_is_refused_rather_than_ignored() {
+    String arn = createTableBucket("strict");
+    s3Tables.createNamespace(arn, namespaceRequest("sales"));
+    createTable(arn, "sales", "orders");
+
+    assertThrows(JsonNodeException.class, () -> s3Tables.renameTable(arn, "sales", "orders", IcebergJson.read("""
+        {"newName":"renamed","versionToken":{"token":"stale"}}""")));
+    assertThrows(JsonNodeException.class, () -> s3Tables.renameTable(arn, "sales", "orders", IcebergJson.read("""
+        {"newName":"renamed","newNamespaceName":["other"]}""")));
+
+    assertEquals("orders", s3Tables.listTables(arn, null, null, null, null).at("/tables/0/name").asString());
+  }
+
 }

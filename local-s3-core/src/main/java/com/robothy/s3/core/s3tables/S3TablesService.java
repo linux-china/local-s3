@@ -653,19 +653,21 @@ public final class S3TablesService {
     Located located = locate(tableBucketArn, namespace, name, null);
     TableBucketRecord bucket = located.bucket();
     TableAttributes table = located.table();
-    String newNamespace = request.path("newNamespaceName").asString(namespace);
+    // A token of another type fails to be read: ignoring it would skip the check that the client asked for.
+    String versionToken = request.hasNonNull("versionToken") ? request.path("versionToken").asString() : null;
+    String newNamespace = stringOr(request, "newNamespaceName", namespace);
     String newName = request.hasNonNull("newName") ? requireName(request, "newName") : name;
     requireTableName("table", newName);
     if (newNamespace.equals(namespace) && newName.equals(name)) {
       throw S3TablesException.badRequest("The rename names neither a new namespace nor a new name.");
     }
-    requireCurrentVersion(table, request.path("versionToken").asString(null));
+    requireCurrentVersion(table, versionToken);
     requireNamespace(bucket, newNamespace);
     if (tableOf(bucket, newNamespace, newName) != null) {
       throw S3TablesException.conflict("A table named '" + newName + "' already exists in the namespace '"
           + newNamespace + "'.");
     }
-    Claim claim = claimVersion(bucket, table, request.path("versionToken").asString(null));
+    Claim claim = claimVersion(bucket, table, versionToken);
     TableAttributes claimed = claim.after();
 
     ObjectNode rename = IcebergJson.newObject();
@@ -1368,17 +1370,16 @@ public final class S3TablesService {
     ObjectNode request = IcebergJson.newObject();
     request.put("name", name);
     request.set("schema", icebergSchema(metadata));
-    JsonNode partitionSpec = metadata.get("partitionSpec");
-    if (partitionSpec != null && partitionSpec.isObject()) {
+    JsonNode partitionSpec = metadata.path("partitionSpec");
+    if (!isLeftOut(partitionSpec)) {
       request.set("partition-spec", icebergPartitionSpec(partitionSpec));
     }
-    JsonNode writeOrder = metadata.get("writeOrder");
-    if (writeOrder != null && writeOrder.isObject()) {
+    JsonNode writeOrder = metadata.path("writeOrder");
+    if (!isLeftOut(writeOrder)) {
       request.set("write-order", icebergSortOrder(writeOrder));
     }
-    JsonNode properties = metadata.get("properties");
-    if (properties != null && properties.isObject()) {
-      request.set("properties", properties.deepCopy());
+    if (metadata.hasNonNull("properties")) {
+      request.set("properties", metadata.path("properties").deepCopy());
     }
     return request;
   }
@@ -1397,24 +1398,21 @@ public final class S3TablesService {
     ObjectNode schema = IcebergJson.newObject();
     schema.put("type", "struct");
     ArrayNode fields = IcebergJson.newArray();
-    JsonNode schemaV2 = metadata.get("schemaV2");
-    JsonNode source = schemaV2 != null && schemaV2.isObject() ? schemaV2 : metadata.get("schema");
+    JsonNode source = metadata.get(metadata.hasNonNull("schemaV2") ? "schemaV2" : "schema");
     int position = 1;
-    if (source != null && source.isObject()) {
+    if (source != null && !source.isNull()) {
+      requireFields(source, "schema");
       Set<Integer> taken = new HashSet<>();
       for (JsonNode field : source.path("fields")) {
         JsonNode id = field.get("id");
-        if (id != null && id.isIntegralNumber()) {
+        if (id != null && !id.isNull()) {
           taken.add(id.asInt());
         }
       }
       for (JsonNode field : source.path("fields")) {
-        if (!field.isObject()) {
-          continue;
-        }
         ObjectNode converted = IcebergJson.newObject();
         JsonNode id = field.get("id");
-        if (id != null && id.isIntegralNumber()) {
+        if (id != null && !id.isNull()) {
           converted.put("id", id.asInt());
         } else {
           int assigned = position;
@@ -1425,20 +1423,50 @@ public final class S3TablesService {
         }
         converted.put("name", requireFieldName(field));
         converted.set("type", requireFieldType(field));
-        converted.put("required", field.path("required").asBoolean(false));
+        converted.put("required", field.hasNonNull("required") && field.path("required").asBoolean());
         if (field.hasNonNull("doc")) {
           converted.put("doc", field.path("doc").asString());
         }
         fields.add(converted);
         position++;
       }
-      JsonNode identifierFieldIds = source.get("identifierFieldIds");
-      if (identifierFieldIds != null && identifierFieldIds.isArray()) {
-        schema.set("identifier-field-ids", identifierFieldIds.deepCopy());
+      if (source.hasNonNull("identifierFieldIds")) {
+        schema.set("identifier-field-ids", source.path("identifierFieldIds").deepCopy());
       }
     }
     schema.set("fields", fields);
     return schema;
+  }
+
+  /**
+   * Whether a request has no partition spec or no write order. One without {@code fields} is the same as none, like in a
+   * request of the Iceberg REST protocol.
+   */
+  private static boolean isLeftOut(JsonNode node) {
+    return node.isMissingNode() || node.isNull() || node.isObject() && !node.hasNonNull("fields");
+  }
+
+  /**
+   * Check that the {@code fields} of a schema, a partition spec or a write order are a list of objects. What each of
+   * them holds is checked by the catalog, once it is converted.
+   */
+  private static void requireFields(JsonNode node, String what) {
+    JsonNode fields = node.path("fields");
+    boolean valid = fields.isArray();
+    for (JsonNode field : fields) {
+      valid &= field.isObject();
+    }
+    if (!valid) {
+      throw S3TablesException.badRequest("The " + what + " must have fields, which is a list of objects.");
+    }
+  }
+
+  /**
+   * A string that has a default, which stands for one that is left out, but not for a value of another type: that fails
+   * to be read, rather than being replaced without a sign of it.
+   */
+  private static String stringOr(JsonNode node, String field, String fallback) {
+    return node.hasNonNull(field) ? node.path(field).asString() : fallback;
   }
 
   private static String requireFieldName(JsonNode field) {
@@ -1458,18 +1486,21 @@ public final class S3TablesService {
   }
 
   private static ObjectNode icebergPartitionSpec(JsonNode spec) {
+    requireFields(spec, "partitionSpec");
     ObjectNode converted = IcebergJson.newObject();
     converted.put("spec-id", spec.path("specId").asInt(0));
     ArrayNode fields = IcebergJson.newArray();
     for (JsonNode field : spec.path("fields")) {
       ObjectNode partitionField = IcebergJson.newObject();
-      partitionField.put("source-id", field.path("sourceId").asInt(0));
+      if (field.hasNonNull("sourceId")) {
+        partitionField.put("source-id", field.path("sourceId").asInt());
+      }
       // Left to the catalog if the request has none, since a later field may hold the one that would be next.
       if (field.hasNonNull("fieldId")) {
         partitionField.put("field-id", field.path("fieldId").asInt());
       }
-      partitionField.put("name", field.path("name").asString(""));
-      partitionField.put("transform", field.path("transform").asString("identity"));
+      partitionField.put("name", stringOr(field, "name", ""));
+      partitionField.put("transform", stringOr(field, "transform", "identity"));
       fields.add(partitionField);
     }
     converted.set("fields", fields);
@@ -1477,15 +1508,18 @@ public final class S3TablesService {
   }
 
   private static ObjectNode icebergSortOrder(JsonNode order) {
+    requireFields(order, "writeOrder");
     ObjectNode converted = IcebergJson.newObject();
     converted.put("order-id", order.path("orderId").asInt(1));
     ArrayNode fields = IcebergJson.newArray();
     for (JsonNode field : order.path("fields")) {
       ObjectNode sortField = IcebergJson.newObject();
-      sortField.put("source-id", field.path("sourceId").asInt(0));
-      sortField.put("transform", field.path("transform").asString("identity"));
-      sortField.put("direction", field.path("direction").asString("asc"));
-      sortField.put("null-order", field.path("nullOrder").asString("nulls-first"));
+      if (field.hasNonNull("sourceId")) {
+        sortField.put("source-id", field.path("sourceId").asInt());
+      }
+      sortField.put("transform", stringOr(field, "transform", "identity"));
+      sortField.put("direction", stringOr(field, "direction", "asc"));
+      sortField.put("null-order", stringOr(field, "nullOrder", "nulls-first"));
       fields.add(sortField);
     }
     converted.set("fields", fields);

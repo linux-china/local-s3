@@ -341,10 +341,10 @@ final class IcebergMetadataUpdater {
       case "set-location" -> metadata.put("location", required(update, "location").asString());
       case "set-properties" -> setProperties(metadata, update);
       case "remove-properties" -> removeProperties(metadata, update);
-      case "set-statistics" -> setStatistics(metadata, update, "statistics", "statistics");
+      case "set-statistics" -> setStatistics(metadata, update, "statistics");
       case "remove-statistics" -> removeStatistics(metadata, update, "statistics");
       case "set-partition-statistics", "add-partition-statistics" ->
-          setStatistics(metadata, update, "partition-statistics", "partition-statistics");
+          setStatistics(metadata, update, "partition-statistics");
       case "remove-partition-statistics" -> removeStatistics(metadata, update, "partition-statistics");
       case "remove-partition-specs" -> removeById(metadata, "partition-specs", "spec-id",
           ids(update, "spec-ids"), metadata.path("default-spec-id").asInt(0), "default partition spec");
@@ -413,6 +413,7 @@ final class IcebergMetadataUpdater {
    */
   private static ObjectNode registerSchema(ObjectNode metadata, JsonNode update) {
     ObjectNode schema = objectField(update, "schema");
+    IcebergMetadataValidator.requireSchema(schema, false);
     ArrayNode schemas = array(metadata, "schemas");
     JsonNode same = findSame(schemas, existing -> sameSchema(existing, schema));
     int schemaId = same != null ? same.path("schema-id").asInt() : nextId(schemas, "schema-id");
@@ -435,7 +436,7 @@ final class IcebergMetadataUpdater {
 
   private static void addSpec(ObjectNode metadata, JsonNode update) {
     ObjectNode spec = objectField(update, "spec");
-    TableMetadataFactory.requirePartitionFields(spec.path("fields"));
+    IcebergMetadataValidator.requirePartitionSpec(spec);
     ArrayNode specs = array(metadata, "partition-specs");
     // Field IDs don't take part, like PartitionSpec.compatibleWith: a client re-adding a spec may not know them.
     JsonNode same = findSame(specs, existing -> samePartitionFields(existing.path("fields"), spec.path("fields")));
@@ -457,6 +458,7 @@ final class IcebergMetadataUpdater {
 
   private static void addSortOrder(ObjectNode metadata, JsonNode update) {
     ObjectNode order = objectField(update, "sort-order");
+    IcebergMetadataValidator.requireSortOrder(order);
     ArrayNode orders = array(metadata, "sort-orders");
     JsonNode same = findSame(orders, existing -> existing.path("fields").equals(order.path("fields")));
     int orderId;
@@ -493,6 +495,7 @@ final class IcebergMetadataUpdater {
    */
   private static void addSnapshot(ObjectNode metadata, JsonNode update) {
     ObjectNode snapshot = objectField(update, "snapshot");
+    IcebergMetadataValidator.requireSnapshot(snapshot);
     long snapshotId = snapshot.path("snapshot-id").asLong(-1);
     ArrayNode snapshots = array(metadata, "snapshots");
     for (JsonNode existing : snapshots) {
@@ -603,6 +606,7 @@ final class IcebergMetadataUpdater {
     copyIfPresent(update, ref, "min-snapshots-to-keep");
     copyIfPresent(update, ref, "max-snapshot-age-ms");
     copyIfPresent(update, ref, "max-ref-age-ms");
+    IcebergMetadataValidator.requireSnapshotRef(ref);
     object(metadata, "refs").set(name, ref);
 
     if (addedInThisCommit(metadata, snapshotId) && snapshot.path("timestamp-ms").isIntegralNumber()) {
@@ -657,20 +661,29 @@ final class IcebergMetadataUpdater {
     }
   }
 
-  private static void setStatistics(ObjectNode metadata, JsonNode update, String field, String collection) {
-    JsonNode statistics = update.get(field);
-    if (statistics == null || !statistics.isObject()) {
+  private static void setStatistics(ObjectNode metadata, JsonNode update, String field) {
+    JsonNode value = update.get(field);
+    if (value == null || !value.isObject()) {
       throw IcebergCatalogException.badRequest("Invalid statistics update: " + field + " is required.");
     }
-    // The older shape of the update carries the snapshot ID beside the statistics rather than only inside them.
-    long snapshotId = statistics.path("snapshot-id").asLong(update.path("snapshot-id").asLong(-1));
-    ArrayNode collected = array(metadata, collection);
+    ObjectNode statistics = (ObjectNode) value.deepCopy();
+    if (!statistics.has("snapshot-id")) {
+      // The older shape of the update carries the snapshot ID beside the statistics; the metadata only has it inside.
+      copyIfPresent(update, statistics, "snapshot-id");
+    }
+    if ("statistics".equals(field)) {
+      IcebergMetadataValidator.requireStatistics(statistics);
+    } else {
+      IcebergMetadataValidator.requirePartitionStatistics(statistics);
+    }
+    long snapshotId = statistics.path("snapshot-id").asLong();
+    ArrayNode collected = array(metadata, field);
     for (int i = collected.size() - 1; i >= 0; i--) {
       if (collected.get(i).path("snapshot-id").asLong(-1) == snapshotId) {
         collected.remove(i);
       }
     }
-    collected.add(statistics.deepCopy());
+    collected.add(statistics);
   }
 
   private static void removeStatistics(ObjectNode metadata, JsonNode update, String collection) {
@@ -715,6 +728,7 @@ final class IcebergMetadataUpdater {
 
   private static void addEncryptionKey(ObjectNode metadata, JsonNode update) {
     ObjectNode key = objectField(update, "encryption-key");
+    IcebergMetadataValidator.requireEncryptionKey(key);
     String keyId = key.path("key-id").asString("");
     ArrayNode keys = array(metadata, "encryption-keys");
     for (JsonNode existing : keys) {
@@ -754,6 +768,8 @@ final class IcebergMetadataUpdater {
    */
   private static void addViewVersion(ObjectNode metadata, JsonNode update) {
     ObjectNode version = objectField(update, "view-version");
+    IcebergMetadataValidator.requireViewVersion(version);
+    IcebergMetadataValidator.requireViewSchemaId(version);
     ArrayNode versions = array(metadata, "versions");
     if (version.path("schema-id").asInt(0) == -1) {
       version.put("schema-id", lastAdded(metadata, "__last-added-schema-id", "schema"));
