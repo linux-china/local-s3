@@ -102,7 +102,9 @@ public interface PutVectorsService extends S3VectorsMetadataAware, S3VectorsStor
     if (!hasMetadata(inputVector)) {
       return;
     }
-    JsonNode metadata = inputVector.getMetadata();
+    if (!(inputVector.getMetadata() instanceof ObjectNode metadata)) {
+      throw invalid("Metadata of key '" + inputVector.getKey() + "' must be a JSON object");
+    }
     int size = jsonSize(metadata);
     if (size > MAX_METADATA_BYTES) {
       throw invalid("Metadata of key '" + inputVector.getKey() + "' is " + size + " bytes, more than the "
@@ -111,9 +113,9 @@ public interface PutVectorsService extends S3VectorsMetadataAware, S3VectorsStor
     if (size <= MAX_FILTERABLE_METADATA_BYTES) {
       return;
     }
-    JsonNode filterable = metadata;
-    if (metadata instanceof ObjectNode object && nonFilterableKeys != null && !nonFilterableKeys.isEmpty()) {
-      filterable = object.deepCopy().remove(nonFilterableKeys);
+    ObjectNode filterable = metadata;
+    if (nonFilterableKeys != null && !nonFilterableKeys.isEmpty()) {
+      filterable = metadata.deepCopy().remove(nonFilterableKeys);
     }
     int filterableSize = jsonSize(filterable);
     if (filterableSize > MAX_FILTERABLE_METADATA_BYTES) {

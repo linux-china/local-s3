@@ -446,13 +446,8 @@ final class IcebergMetadataUpdater {
     int specId = nextId(specs, "spec-id");
     spec.put("spec-id", specId);
     // A field the client didn't assign an ID gets the next free one, like an unassigned field of a create request.
-    int nextFieldId = Math.max(metadata.path("last-partition-id").asInt(TableMetadataFactory.PARTITION_FIELD_ID_START
-        - 1) + 1, TableMetadataFactory.PARTITION_FIELD_ID_START);
-    for (JsonNode field : spec.path("fields")) {
-      if (field instanceof ObjectNode partitionField && !partitionField.hasNonNull("field-id")) {
-        partitionField.put("field-id", nextFieldId++);
-      }
-    }
+    TableMetadataFactory.assignPartitionFieldIds(spec.path("fields"), Math.max(metadata.path("last-partition-id")
+        .asInt(TableMetadataFactory.PARTITION_FIELD_ID_START - 1) + 1, TableMetadataFactory.PARTITION_FIELD_ID_START));
     specs.add(spec);
     metadata.put("last-partition-id",
         Math.max(metadata.path("last-partition-id").asInt(TableMetadataFactory.PARTITION_FIELD_ID_START - 1),

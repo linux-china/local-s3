@@ -623,6 +623,36 @@ class MalformedRequestTest {
   }
 
   /**
+   * Jackson reads {@code null} and an empty string as {@code 0} unless told otherwise, which would replace a missing
+   * value of a vector silently.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"[null,1]", "[1,null]", "[\"\",1]", "[\"1\",1]", "[\"NaN\",1]", "[true,1]", "[[1],1]",
+      "[{},1]", "[1e39,1]", "[1]", "[]", "null", "\"\"", "1", "{}"})
+  void aVectorTakesOnlyFiniteNumbers(String values) throws Exception {
+    vectors("PutVectors", VECTORS).send();
+
+    HttpResponse<String> put = vectors("PutVectors", VECTORS.replace("[1,2]", values)).send();
+    assertEquals(400, put.statusCode(), put.body());
+    assertEquals("ValidationException", put.headers().firstValue("x-amzn-errortype").orElse(null), put.body());
+    JsonNode kept = JSON.readTree(vectors("GetVectors", """
+        {"vectorBucketName":"vector-bucket","indexName":"index","keys":["a"],"returnData":true}""").send().body());
+    assertEquals(JSON.readTree("[1.0,2.0]"), kept.at("/vectors/0/data/float32"), kept.toString());
+
+    HttpResponse<String> query = vectors("QueryVectors", """
+        {"vectorBucketName":"vector-bucket","indexName":"index","topK":1,"queryVector":{"float32":%s}}"""
+        .formatted(values)).send();
+    assertEquals(400, query.statusCode(), query.body());
+  }
+
+  /** A missing value is an ordinary mistake of a client, so the answer tells where it is. */
+  @Test
+  void theErrorOfAVectorWithAMissingValueNamesIt() throws Exception {
+    HttpResponse<String> put = vectors("PutVectors", VECTORS.replace("[1,2]", "[1,null]")).send();
+    assertTrue(put.body().contains("key 'a' contains invalid value at index 1"), put.body());
+  }
+
+  /**
    * One object without a key rejects the whole request, so none of the others is deleted.
    */
   @Test

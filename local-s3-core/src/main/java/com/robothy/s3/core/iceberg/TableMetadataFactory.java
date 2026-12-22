@@ -1,7 +1,9 @@
 package com.robothy.s3.core.iceberg;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -208,6 +210,32 @@ final class TableMetadataFactory {
   }
 
   /**
+   * Give every field of a partition spec that has no {@code field-id} one that no field of the spec holds.
+   *
+   * @param fields the fields, which {@linkplain #requirePartitionFields} accepts and this modifies.
+   * @param first the lowest ID to give.
+   * @throws IcebergCatalogException if two fields hold the same ID.
+   */
+  static void assignPartitionFieldIds(JsonNode fields, int first) {
+    Set<Integer> held = new HashSet<>();
+    for (JsonNode field : fields) {
+      if (field.hasNonNull("field-id") && !held.add(field.path("field-id").asInt())) {
+        throw IcebergCatalogException.badRequest("Invalid partition spec: multiple fields for id "
+            + field.path("field-id").asInt());
+      }
+    }
+    int next = first;
+    for (JsonNode field : fields) {
+      if (!field.hasNonNull("field-id")) {
+        while (held.contains(next)) {
+          next++;
+        }
+        ((ObjectNode) field).put("field-id", next++);
+      }
+    }
+  }
+
+  /**
    * The partition spec of a create request, registered as spec {@code 0}. A request without one, or with an empty
    * one, gets the unpartitioned spec.
    *
@@ -222,15 +250,8 @@ final class TableMetadataFactory {
       JsonNode requestedFields = requested.path("fields");
       requirePartitionFields(requestedFields);
       if (requestedFields.isArray()) {
-        int nextFieldId = PARTITION_FIELD_ID_START;
-        for (JsonNode requestedField : requestedFields) {
-          ObjectNode field = (ObjectNode) requestedField.deepCopy();
-          if (!field.hasNonNull("field-id")) {
-            field.put("field-id", nextFieldId);
-          }
-          nextFieldId = Math.max(nextFieldId, field.path("field-id").asInt()) + 1;
-          fields.add(field);
-        }
+        requestedFields.forEach(field -> fields.add(field.deepCopy()));
+        assignPartitionFieldIds(fields, PARTITION_FIELD_ID_START);
       }
     }
     spec.set("fields", fields);

@@ -58,7 +58,8 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable, Stor
 
   /**
    * The payload is checked, its digests computed and it is stored before the bucket is locked, like the content of an
-   * object; it is deleted again if the annotation isn't added.
+   * object; it is deleted again if the annotation isn't added. Like putObject, a failure to deliver the change of a
+   * committed annotation doesn't delete its payload.
    */
   default ObjectAnnotationAns putObjectAnnotation(String bucketName, String key, PutObjectAnnotationOptions options) {
     String name = options.getName();
@@ -78,18 +79,20 @@ public interface ObjectAnnotationService extends LocalS3MetadataApplicable, Stor
     }
 
     Long fileId = storage().put(payload);
-    try {
-      return changeBucket(bucketName, () -> addAnnotation(bucketName, key, name, options, ObjectAnnotation.builder()
-          .fileId(fileId)
-          .etag(md5)
-          .lastModified(System.currentTimeMillis())
-          .size(payload.length)
-          .checksum(ObjectChecksum.fullObject(algorithm, Checksums.encode(checksum)))
-          .build()));
-    } catch (Throwable e) {
-      discardStoredContent(fileId, e);
-      throw e;
-    }
+    return deliverChangesAfter(() -> {
+      try {
+        return changeBucket(bucketName, () -> addAnnotation(bucketName, key, name, options, ObjectAnnotation.builder()
+            .fileId(fileId)
+            .etag(md5)
+            .lastModified(System.currentTimeMillis())
+            .size(payload.length)
+            .checksum(ObjectChecksum.fullObject(algorithm, Checksums.encode(checksum)))
+            .build()));
+      } catch (Throwable e) {
+        discardStoredContent(fileId, e);
+        throw e;
+      }
+    });
   }
 
   /**

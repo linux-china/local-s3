@@ -537,6 +537,16 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + **A service that opens a data directory which another service of the same JVM is still closing**, e.g. in tests that
   run in parallel, waits until it is closed. It failed to start with a `DataPathLockedException`, which says that another
   process uses the directory.
++ **S3 Vectors no longer stores a missing value of a vector as `0`.** `PutVectors` and `QueryVectors` read a `null` or
+  an empty string among the values as `0`, so the distances were wrong without a sign of it; they answer
+  `ValidationException` now, as they do for any value that isn't a number, e.g. `"1.5"`, and as `PutVectors` does for
+  `metadata` that isn't an object. See [S3 Vectors](docs/apis.md#supported-amazon-s3-vectors-apis).
++ **The fields of a partition spec never share a field ID.** A field without one was given an ID that a later field of
+  the spec named, in `CreateTable` of S3 Tables and in a create or an `add-spec` of the Iceberg REST catalog. It gets
+  one that no field holds, and a spec that gives two fields the same ID is refused with a `400`.
++ A `VirtualMachineError` that a change listener throws on the thread of the change, e.g. a `StackOverflowError`, no
+  longer deletes the payloads of the annotations that `PutObjectAnnotation` or `CopyObject` just committed. Every later
+  read of such an annotation, and every copy of its object, failed.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

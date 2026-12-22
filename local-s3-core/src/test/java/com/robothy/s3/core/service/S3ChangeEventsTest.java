@@ -16,6 +16,7 @@ import com.robothy.s3.core.model.request.CopyObjectOptions;
 import com.robothy.s3.core.model.request.CreateMultipartUploadOptions;
 import com.robothy.s3.core.model.request.GetObjectOptions;
 import com.robothy.s3.core.model.request.ObjectPreconditions;
+import com.robothy.s3.core.model.request.PutObjectAnnotationOptions;
 import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.core.model.request.RenameObjectOptions;
 import com.robothy.s3.core.model.request.UploadPartOptions;
@@ -263,6 +264,48 @@ class S3ChangeEventsTest extends LocalS3ServiceTestBase {
 
     assertEquals("World", read(objectService, "a.txt"));
     assertEquals("Source", read(objectService, "b.txt"));
+  }
+
+  @MethodSource("localS3Managers")
+  @ParameterizedTest
+  void anErrorOfAListenerKeepsThePayloadsOfTheCommittedAnnotations(LocalS3Manager manager) throws Exception {
+    manager.bucketService().createBucket(BUCKET);
+    ObjectService objectService = manager.objectService();
+    put(objectService, "a.txt", "Hello");
+    annotate(objectService, "a.txt", "replaced", "old");
+    com.robothy.s3.core.event.S3ChangeListener listener = change -> {
+      throw new StackOverflowError("listener");
+    };
+    manager.addChangeListener(listener);
+
+    assertThrows(StackOverflowError.class, () -> annotate(objectService, "a.txt", "added", "1"));
+    assertThrows(StackOverflowError.class, () -> annotate(objectService, "a.txt", "replaced", "new"));
+    assertThrows(StackOverflowError.class, () -> copy(objectService, "a.txt", "b.txt"));
+
+    for (String key : List.of("a.txt", "b.txt")) {
+      assertEquals("1", annotation(objectService, key, "added"));
+      assertEquals("new", annotation(objectService, key, "replaced"));
+    }
+    manager.removeChangeListener(listener);
+    copy(objectService, "b.txt", "c.txt");
+    assertEquals("Hello", read(objectService, "c.txt"));
+    assertEquals("new", annotation(objectService, "c.txt", "replaced"));
+  }
+
+  private static void annotate(ObjectService objectService, String key, String name, String payload) {
+    objectService.putObjectAnnotation(BUCKET, key, PutObjectAnnotationOptions.builder()
+        .name(name)
+        .payload(payload.getBytes(StandardCharsets.UTF_8))
+        .build());
+  }
+
+  private static String annotation(ObjectService objectService, String key, String name) {
+    return new String(objectService.getObjectAnnotation(BUCKET, key, null, name).getPayload(), StandardCharsets.UTF_8);
+  }
+
+  private static void copy(ObjectService objectService, String source, String target) {
+    objectService.copyObject(BUCKET, target,
+        CopyObjectOptions.builder().sourceBucket(BUCKET).sourceKey(source).build());
   }
 
   private static PutObjectAns put(ObjectService objectService, String key, String content) {

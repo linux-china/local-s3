@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -313,6 +314,48 @@ class IcebergCatalogServiceTest {
     assertEquals(0, metadata.path("current-schema-id").asInt());
     assertEquals(2, metadata.path("partition-specs").size());
     assertEquals(0, metadata.path("default-spec-id").asInt());
+  }
+
+  @Test
+  void the_fields_of_a_partition_spec_never_share_an_id() {
+    catalog.createNamespace(namespaceRequest("db"));
+    String fields = """
+        [{"source-id":1,"name":"a","transform":"bucket[2]"},
+         {"source-id":1,"field-id":%d,"name":"b","transform":"bucket[3]"},
+         {"source-id":1,"name":"c","transform":"bucket[4]"}]""";
+    ObjectNode created = catalog.createTable(List.of("db"), IcebergJson.read("""
+        {"name":"orders","schema":%s,"partition-spec":{"fields":%s}}""".formatted(SCHEMA, fields.formatted(1000))));
+    assertEquals(List.of(1001, 1000, 1002), partitionFieldIds(created, 0));
+
+    // The IDs of an added spec continue after those of the table.
+    IcebergIdentifier orders = IcebergIdentifier.of(List.of("db"), "orders");
+    String addSpec = """
+        {"requirements":[],"updates":[{"action":"add-spec","spec":{"fields":%s}}]}""";
+    ObjectNode committed = catalog.updateTable(orders, IcebergJson.read(addSpec.formatted(
+        fields.replace("bucket", "truncate").formatted(1003))), false);
+    assertEquals(List.of(1004, 1003, 1005), partitionFieldIds(committed, 1));
+    assertEquals(1005, committed.path("metadata").path("last-partition-id").asInt());
+
+    String repeated = """
+        [{"source-id":1,"field-id":1006,"name":"a","transform":"void"},
+         {"source-id":1,"field-id":1006,"name":"b","transform":"identity"}]""";
+    for (Executable request : List.<Executable>of(
+        () -> catalog.updateTable(orders, IcebergJson.read(addSpec.formatted(repeated)), false),
+        () -> catalog.createTable(List.of("db"), IcebergJson.read("""
+            {"name":"repeated","schema":%s,"partition-spec":{"fields":%s}}""".formatted(SCHEMA, repeated))))) {
+      IcebergCatalogException refused = assertThrows(IcebergCatalogException.class, request);
+      assertEquals(400, refused.status());
+      assertEquals("Invalid partition spec: multiple fields for id 1006", refused.getMessage());
+    }
+    assertEquals(2, catalog.loadTable(orders, false).path("metadata").path("partition-specs").size());
+    assertFalse(catalog.tableExists(IcebergIdentifier.of(List.of("db"), "repeated"), false));
+  }
+
+  private static List<Integer> partitionFieldIds(ObjectNode loadTableResult, int spec) {
+    List<Integer> ids = new ArrayList<>();
+    loadTableResult.path("metadata").path("partition-specs").get(spec).path("fields")
+        .forEach(field -> ids.add(field.path("field-id").asInt()));
+    return ids;
   }
 
   @Test

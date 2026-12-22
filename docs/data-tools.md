@@ -451,7 +451,11 @@ Currently aligned with **Iceberg 1.11.0** (spec v1, v2 and v3), and all of it th
 + a create whose schema gives **two fields the same ID** (`id`, `element-id`, `key-id` or `value-id`), or **two fields
   the same full name**, is refused with `400 IllegalArgumentException`, like Iceberg's `Schema` does. The full name is
   the one Iceberg indexes a field by: its names from the top down joined by `.`, with `element`, `key` and `value`
-  for the parts of a list and a map, so a top-level field `a.b` and a field `b` of a struct `a` share one too.
+  for the parts of a list and a map, so a top-level field `a.b` and a field `b` of a struct `a` share one too;
++ the `field-id` of a partition field is **unique within its spec**, as the Iceberg specification requires: a create or
+  an `add-spec` that gives two fields the same one is refused with `400 IllegalArgumentException`, and a field without
+  one gets the lowest that no field of the spec holds, from `1000` in a new table and from `last-partition-id` + 1 in
+  an `add-spec`.
 
 ### Limits
 
@@ -687,6 +691,9 @@ The rules of a table apply to the `newName` of `RenameTable` too, so a table can
   that is meant for a field without an `id` therefore relies on that rule, so give every field an `id` once any has
   one. Two fields with the same `id`, or the same name, are refused with `400 BadRequestException`, as the
   [built-in catalog](#what-it-is-checked-against) refuses them.
++ A field of the `partitionSpec` that leaves out its `fieldId` gets the lowest one from `1000` that no other field of
+  the spec holds, wherever that field is in the list. Two fields with the same `fieldId` are refused with
+  `400 BadRequestException`.
 + Encryption, storage class, resource policies, maintenance, metrics, replication and record expiration are **stored and
   read back, and nothing happens**: nothing is encrypted or tiered, no policy is enforced, no compaction or expiration
   job ever runs, and `GetTableMaintenanceJobStatus` answers `Not_Yet_Run` for every job. That is what lets the code path

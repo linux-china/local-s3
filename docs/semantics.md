@@ -191,7 +191,7 @@ once instead of retrying it like a `5xx`. A rejected request changes nothing.
 
 S3 Tables and the Iceberg REST catalog name the value, and its place in the request if no other place has the same
 value, e.g. `/updates/0/schema-id`. Some values of another type that can be read as the one of their field are accepted,
-like `"5"` for a number.
+like `"5"` for a number, though not among the values of a [vector](apis.md#supported-amazon-s3-vectors-apis).
 
 ## Conditional requests
 
@@ -1190,4 +1190,5 @@ changes in order.
 
 LocalS3 does not shut the executor down; that stays with the code that created it. Either way, an exception
 thrown by a listener is logged and never fails the S3 request, and a change that the executor rejects is
-dropped with a log entry.
+dropped with a log entry. Only a `VirtualMachineError`, e.g. a `StackOverflowError`, isn't caught: on the thread that
+made the change it reaches the caller of the operation, whose change is committed nevertheless and stays complete.

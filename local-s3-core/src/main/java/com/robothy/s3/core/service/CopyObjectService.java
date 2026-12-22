@@ -28,8 +28,9 @@ public interface CopyObjectService extends GetObjectService, PutObjectService, L
    * {@linkplain #putObject} holds the write lock of the destination.
    */
   default CopyObjectAns copyObject(String bucket, String key, CopyObjectOptions options) {
-    // The object that putObject stores is created by CopyObject.
-    return asOperation("CopyObject", () -> copy(bucket, key, options));
+    // The object that putObject stores is created by CopyObject. Its change is delivered after the copy, which would
+    // take a failure to deliver it for one of putObject, and delete the annotations of the committed object.
+    return asOperation("CopyObject", () -> deliverChangesAfter(() -> copy(bucket, key, options)));
   }
 
   private CopyObjectAns copy(String bucket, String key, CopyObjectOptions options) {

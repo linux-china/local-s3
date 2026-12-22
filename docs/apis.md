@@ -240,7 +240,9 @@ An index of the `cosine` distance metric rejects a zero vector — one whose val
 has no direction: `PutVectors` and `QueryVectors` answer it with `ValidationException`.
 
 A vector that contains `NaN` or an infinite value is rejected the same way by `PutVectors` and `QueryVectors`, for every
-distance metric, since its distance to any vector is `NaN`.
+distance metric, since its distance to any vector is `NaN`. So is one with a value that isn't a JSON number, e.g. `null`
+for a value that is missing, or a number in a string: it is never read as `0`. The `metadata` of a vector must be a JSON
+object, otherwise `PutVectors` answers `ValidationException` too; `null` is the same as none.
 
 `PutVectors` also applies the limits of AWS to each vector, with `ValidationException`: a key of at most 1024
 characters (Unicode code points, so a character beyond the BMP counts once), metadata of at most 40 KB, and filterable metadata — the metadata without the `nonFilterableMetadataKeys`

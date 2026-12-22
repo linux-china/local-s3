@@ -24,6 +24,7 @@ import com.robothy.s3.core.service.manager.s3tables.LocalS3TablesManager;
 import com.robothy.s3.core.storage.LocalS3Store;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -253,6 +254,49 @@ class S3TablesServiceTest {
 
     // Neither left a table behind.
     assertEquals(0, s3Tables.listTables(arn, null, null, null, null).path("tables").size());
+  }
+
+  @Test
+  void a_partition_field_without_an_id_never_takes_the_id_of_another_one() {
+    String arn = createTableBucket("partition-ids");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+    createTable(arn, "db", "orders", partitionedBy("", "\"fieldId\":1000,", "\"fieldId\":null,", "\"fieldId\":1005,"));
+
+    JsonNode metadata = s3Tables.catalogOfWarehouse(arn)
+        .loadTable(IcebergIdentifier.of(List.of("db"), "orders"), false).path("metadata");
+    List<Integer> ids = new ArrayList<>();
+    metadata.path("partition-specs").get(0).path("fields").forEach(field -> ids.add(field.path("field-id").asInt()));
+    assertEquals(List.of(1001, 1000, 1002, 1005), ids);
+    assertEquals(1005, metadata.path("last-partition-id").asInt());
+  }
+
+  @Test
+  void two_partition_fields_with_the_same_id_are_refused() {
+    String arn = createTableBucket("partition-duplicates");
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+
+    IcebergCatalogException sameId = assertThrows(IcebergCatalogException.class, () -> createTable(arn, "db", "orders",
+        partitionedBy("\"fieldId\":1003,", "", "\"fieldId\":1003,")));
+    assertEquals(400, sameId.status());
+    assertEquals("Invalid partition spec: multiple fields for id 1003", sameId.getMessage());
+
+    assertEquals(0, s3Tables.listTables(arn, null, null, null, null).path("tables").size());
+  }
+
+  /**
+   * The metadata of a table that is partitioned by one column in several ways.
+   *
+   * @param fieldIds the {@code fieldId} property of each partition field, with the comma after it; empty for none.
+   */
+  private static String partitionedBy(String... fieldIds) {
+    StringBuilder fields = new StringBuilder();
+    for (int i = 0; i < fieldIds.length; i++) {
+      fields.append(i == 0 ? "" : ",").append("""
+          {"sourceId":1,%s"name":"p%d","transform":"bucket[%d]"}""".formatted(fieldIds[i], i, i + 2));
+    }
+    return """
+        {"iceberg":{"schema":{"fields":[{"id":1,"name":"a","type":"long"}]},
+         "partitionSpec":{"fields":[%s]}}}""".formatted(fields);
   }
 
   @Test

@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * Represents an input vector for PutVectors operation.
@@ -56,6 +57,7 @@ public class PutInputVector {
      * Required: Yes
      */
     @JsonProperty("float32")
+    @JsonDeserialize(using = VectorValuesDeserializer.class)
     private float[] values;
 
   }

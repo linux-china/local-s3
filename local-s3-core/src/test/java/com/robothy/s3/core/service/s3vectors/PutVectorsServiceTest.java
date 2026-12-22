@@ -149,6 +149,28 @@ class PutVectorsServiceTest {
   }
 
   @Test
+  void theMetadataOfAVectorIsAnObject() {
+    S3VectorsService service = S3VectorsService.create(new LocalS3VectorsMetadata(), VectorStorage.createInMemory());
+    createIndex(service);
+
+    for (String metadata : List.of("\"text\"", "1", "true", "[]", "[{\"a\":1}]")) {
+      PutInputVector vector = vector("a", 1.0f, 0.0f);
+      vector.setMetadata(JsonUtils.fromJson(metadata, JsonNode.class));
+      LocalS3VectorException thrown = assertThrows(LocalS3VectorException.class,
+          () -> service.putVectors(BUCKET, INDEX, List.of(vector("b", 1.0f, 0.0f), vector)), metadata);
+      assertEquals(LocalS3VectorErrorType.VALIDATION, thrown.getErrorType());
+      assertEquals("Metadata of key 'a' must be a JSON object", thrown.getMessage());
+    }
+    assertTrue(service.getVectors(BUCKET, INDEX, List.of("a", "b"), true, false).vectors().isEmpty());
+
+    for (String metadata : List.of("null", "{}")) {
+      PutInputVector vector = vector(metadata, 1.0f, 0.0f);
+      vector.setMetadata(JsonUtils.fromJson(metadata, JsonNode.class));
+      service.putVectors(BUCKET, INDEX, List.of(vector));
+    }
+  }
+
+  @Test
   void aCosineIndexRejectsZeroVectors() {
     S3VectorsService service = S3VectorsService.create(new LocalS3VectorsMetadata(), VectorStorage.createInMemory());
     service.createVectorBucket(BUCKET, null);

@@ -1461,15 +1461,16 @@ public final class S3TablesService {
     ObjectNode converted = IcebergJson.newObject();
     converted.put("spec-id", spec.path("specId").asInt(0));
     ArrayNode fields = IcebergJson.newArray();
-    int fieldId = 1000;
     for (JsonNode field : spec.path("fields")) {
       ObjectNode partitionField = IcebergJson.newObject();
       partitionField.put("source-id", field.path("sourceId").asInt(0));
-      partitionField.put("field-id", field.path("fieldId").asInt(fieldId));
+      // Left to the catalog if the request has none, since a later field may hold the one that would be next.
+      if (field.hasNonNull("fieldId")) {
+        partitionField.put("field-id", field.path("fieldId").asInt());
+      }
       partitionField.put("name", field.path("name").asString(""));
       partitionField.put("transform", field.path("transform").asString("identity"));
       fields.add(partitionField);
-      fieldId++;
     }
     converted.set("fields", fields);
     return converted;
