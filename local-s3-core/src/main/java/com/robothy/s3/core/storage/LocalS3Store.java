@@ -87,7 +87,13 @@ public final class LocalS3Store implements AutoCloseable {
   private static final long DURABILITY_CHECK_INTERVAL = 200;
 
   /**
-   * The stores of the files that are open, by the absolute path of the file. Guarded by itself.
+   * The stores of the files that are open, by the absolute path of the file. Guarded by itself, and notified when a
+   * store is removed.
+   *
+   * <p>A store stays here while it is being closed, with no {@linkplain #holders}, since it still locks its file:
+   * opening the file meanwhile would fail as if another process had locked it, so it waits, see
+   * {@linkplain #awaitClosing(Path)}. It isn't closed under the lock, so that opening another file doesn't wait for as
+   * long as compacting this one takes.
    *
    * <p>Static by design: MVStore locks the file it opens, so the services of a JVM that use the same data directory
    * must share one open store rather than each open their own. It is only locked when a store is opened or closed,
@@ -109,7 +115,8 @@ public final class LocalS3Store implements AutoCloseable {
   private final Path file;
 
   /**
-   * How many holders {@linkplain #close()} the store before it is closed. Guarded by {@linkplain #OPEN_FILES}.
+   * How many holders {@linkplain #close()} the store before it is closed; {@code 0} once it is being closed. Guarded
+   * by {@linkplain #OPEN_FILES}.
    */
   private int holders = 1;
 
@@ -205,6 +212,7 @@ public final class LocalS3Store implements AutoCloseable {
     Objects.requireNonNull(dataPath, "dataPath");
     Path file = fileOf(dataPath);
     synchronized (OPEN_FILES) {
+      awaitClosing(file);
       if (!OPEN_FILES.containsKey(file) && !Files.isRegularFile(file)) {
         // Nothing to read, and opening a file that doesn't exist read-only fails.
         return inMemory();
@@ -229,6 +237,7 @@ public final class LocalS3Store implements AutoCloseable {
    */
   private static LocalS3Store open(Path file, boolean readOnly, PersistencePolicy policy) {
     synchronized (OPEN_FILES) {
+      awaitClosing(file);
       LocalS3Store open = OPEN_FILES.get(file);
       if (open != null) {
         if (!readOnly && open.store.isReadOnly()) {
@@ -271,6 +280,27 @@ public final class LocalS3Store implements AutoCloseable {
       }
       OPEN_FILES.put(file, store);
       return store;
+    }
+  }
+
+  /**
+   * Wait until the store of a file is closed, if it is being closed. The caller holds the lock of
+   * {@linkplain #OPEN_FILES}, which is released while it waits. An interrupt doesn't end the wait, which is as long as
+   * {@linkplain #close()} takes, and is kept for the caller.
+   */
+  private static void awaitClosing(Path file) {
+    boolean interrupted = false;
+    LocalS3Store open = OPEN_FILES.get(file);
+    while (open != null && open.holders == 0) {
+      try {
+        OPEN_FILES.wait();
+      } catch (InterruptedException _) {
+        interrupted = true;
+      }
+      open = OPEN_FILES.get(file);
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
     }
   }
 
@@ -502,11 +532,27 @@ public final class LocalS3Store implements AutoCloseable {
       return;
     }
     synchronized (OPEN_FILES) {
-      if (--holders > 0) {
+      if (holders == 0 || --holders > 0) {
         return;
       }
-      OPEN_FILES.remove(file);
     }
+    try {
+      closeFile();
+    } finally {
+      // Also if closing it failed: a store that stayed here would keep whoever opens its directory waiting forever.
+      synchronized (OPEN_FILES) {
+        OPEN_FILES.remove(file);
+        OPEN_FILES.notifyAll();
+      }
+    }
+  }
+
+  /**
+   * Close the store and its file, which the last holder has released, and run what waits for its changes to be written.
+   * The data directory belongs to this store until that has run: it deletes content, and vectors from the files that the
+   * next service of the directory loads.
+   */
+  private void closeFile() {
     if (sweeper != null) {
       // It reads the store, and would keep touching the data directory after its services are gone.
       sweeper.cancel();

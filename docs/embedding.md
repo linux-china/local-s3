@@ -600,16 +600,17 @@ A data directory is opened when a service starts, not when it is built, and rele
 open, it is held by that one service:
 
 + **Another process** that opens it, e.g. a second IDE with the same setting, or a test run that is given the directory
-  as its data path or as its initial data, fails to start with `MVStoreException: The file is locked`. Give each IDE a
-  directory of its own, e.g. under `PathManager.getSystemPath()`, and point other processes at the endpoint of the
-  service rather than at its directory.
+  as its data path or as its initial data, fails to start with a `DataPathLockedException`. Give each IDE a directory
+  of its own, e.g. under `PathManager.getSystemPath()`, and point other processes at the endpoint of the service rather
+  than at its directory.
 + **Another service of the same JVM** opens the same store, which is reference-counted, but loads the buckets and
   objects of the directory into memory for itself when it starts. The two don't see each other's changes: an object
   one of them puts is `404 NoSuchKey` for the other, an object one of them deletes is `500 InternalError` for the other,
   since its content is gone, and a change of the settings of a bucket, e.g. its tags, is lost when the other one next
   writes the bucket. Never run two `PERSISTENCE` services over one directory at the same time: shut one down before
-  the next one starts, e.g. when the user changes a setting. A second service with another persistence policy is
-  rejected with an `IllegalStateException` when it starts.
+  the next one starts, e.g. when the user changes a setting. One that starts while the directory is still being closed,
+  e.g. because another thread shuts the previous service down, waits until it is. A second service with another
+  persistence policy is rejected with an `IllegalStateException` when it starts.
 + **The port** is taken the same way: a second IDE that embeds LocalS3 on port `29090` gets a `BindException` from
   `start()`. Make the port a setting of the plugin, and report the failure to the user.
 

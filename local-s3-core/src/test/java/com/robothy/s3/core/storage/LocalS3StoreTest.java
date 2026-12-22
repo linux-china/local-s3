@@ -16,10 +16,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.h2.mvstore.MVMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class LocalS3StoreTest {
 
@@ -56,6 +65,148 @@ class LocalS3StoreTest {
 
     // Once the other process has released it, the directory opens again.
     LocalS3Store.persistent(dataPath).close();
+  }
+
+  /**
+   * A store that is being closed holds the lock of its file until it is, e.g. while it rewrites the file. That lock is
+   * the one of this JVM, so opening the directory waits for it rather than blames another process.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Timeout(60)
+  void openingADataDirectoryWaitsForTheStoreThatIsBeingClosed(boolean readOnly, @TempDir Path dataPath)
+      throws Exception {
+    LocalS3Store closing = LocalS3Store.persistent(dataPath);
+    closing.store().openMap("test").put("key", "value");
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // Holds the lock of MVStore, so that closing the store stops before it closes the file.
+    Thread.startVirtualThread(() -> closing.store().executeFilestoreOperation(() -> {
+      locked.countDown();
+      awaitUninterruptibly(release);
+    }));
+    locked.await();
+
+    assertOpeningWaitsForClosing(closing, dataPath, readOnly, release);
+  }
+
+  /**
+   * What waits for a change to be written, e.g. deleting vectors from their file, runs after the file of the store is
+   * closed, and mustn't run while the next service uses the directory.
+   */
+  @Test
+  @Timeout(60)
+  void openingADataDirectoryWaitsForWhatRunsWhenTheStoreIsClosed(@TempDir Path dataPath) throws Exception {
+    LocalS3Store closing = LocalS3Store.persistent(dataPath, PersistencePolicy.FAST);
+    // Only closing the store writes the change, so that the action runs then.
+    closing.store().setAutoCommitDelay(0);
+    closing.store().openMap("test").put("key", "value");
+    CountDownLatch release = new CountDownLatch(1);
+    closing.whenDurable(() -> awaitUninterruptibly(release));
+
+    assertOpeningWaitsForClosing(closing, dataPath, false, release);
+  }
+
+  /**
+   * Close a store on a thread that stops halfway until {@code release} is counted down, and open its directory
+   * meanwhile.
+   */
+  private static void assertOpeningWaitsForClosing(LocalS3Store closing, Path dataPath, boolean readOnly,
+      CountDownLatch release) throws Exception {
+    FutureTask<Void> closed = new FutureTask<>(closing::close, null);
+    FutureTask<LocalS3Store> opened = new FutureTask<>(
+        () -> readOnly ? LocalS3Store.readOnly(dataPath) : LocalS3Store.persistent(dataPath));
+    try {
+      Thread closer = Thread.ofPlatform().daemon().start(closed);
+      while (closer.getState() != Thread.State.WAITING) {
+        assertFalse(closed.isDone(), "Nothing stopped the store from being closed.");
+        Thread.sleep(1);
+      }
+      Thread.ofPlatform().daemon().start(opened);
+      assertThrows(TimeoutException.class, () -> opened.get(200, TimeUnit.MILLISECONDS));
+    } finally {
+      release.countDown();
+    }
+
+    closed.get();
+    try (LocalS3Store reopened = opened.get()) {
+      assertNotSame(closing, reopened);
+      assertEquals(readOnly, reopened.isReadOnly());
+      assertEquals("value", reopened.store().openMap("test").get("key"));
+    }
+  }
+
+  private static void awaitUninterruptibly(CountDownLatch latch) {
+    try {
+      latch.await();
+    } catch (InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Services that start and stop over one directory at the same time share a store or open it anew, whatever the
+   * timing, and what each of them wrote is there.
+   */
+  @Test
+  @Timeout(60)
+  void aDataDirectoryIsOpenedAndClosedConcurrently(@TempDir Path dataPath) throws Exception {
+    int threads = 4;
+    int rounds = 40;
+    List<FutureTask<Void>> tasks = new ArrayList<>();
+    for (int i = 0; i < threads; i++) {
+      String thread = "thread-" + i;
+      FutureTask<Void> task = new FutureTask<>(() -> {
+        for (int round = 0; round < rounds; round++) {
+          try (LocalS3Store store = LocalS3Store.persistent(dataPath)) {
+            store.store().openMap("test").put(thread + "-" + round, "value");
+            store.flush();
+          }
+        }
+      }, null);
+      tasks.add(task);
+      Thread.ofPlatform().daemon().start(task);
+    }
+    for (FutureTask<Void> task : tasks) {
+      task.get();
+    }
+
+    try (LocalS3Store store = LocalS3Store.persistent(dataPath)) {
+      assertEquals(threads * rounds, store.store().openMap("test").size());
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  void aDataDirectoryOpensAgainAfterClosingItsStoreFailed(@TempDir Path dataPath) {
+    LocalS3Store failing = LocalS3Store.persistent(dataPath, PersistencePolicy.FAST);
+    failing.store().setAutoCommitDelay(0);
+    failing.store().openMap("test").put("key", "value");
+    failing.whenDurable(() -> {
+      throw new StackOverflowError("thrown by a test");
+    });
+    assertThrows(StackOverflowError.class, failing::close);
+
+    try (LocalS3Store reopened = LocalS3Store.persistent(dataPath)) {
+      assertEquals("value", reopened.store().openMap("test").get("key"));
+    }
+  }
+
+  /**
+   * A store that was closed once too often is not the store of its directory anymore, and leaves alone the one that is.
+   */
+  @Test
+  void closingAClosedStoreLeavesTheNextStoreOfItsDirectoryShared(@TempDir Path dataPath) {
+    LocalS3Store closed = LocalS3Store.persistent(dataPath);
+    closed.close();
+
+    try (LocalS3Store next = LocalS3Store.persistent(dataPath)) {
+      closed.close();
+      try (LocalS3Store shared = LocalS3Store.persistent(dataPath)) {
+        assertSame(next, shared);
+      }
+      assertFalse(next.store().isClosed());
+    }
   }
 
   @Test

@@ -534,6 +534,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   REST catalog, whose clients took the `500` for a commit of unknown state. See
   [malformed requests](docs/semantics.md#malformed-requests). `CreateTable` and `CreateTableBucket` of S3 Tables with
   invalid `tags` no longer leave the table or the bucket behind.
++ **A service that opens a data directory which another service of the same JVM is still closing**, e.g. in tests that
+  run in parallel, waits until it is closed. It failed to start with a `DataPathLockedException`, which says that another
+  process uses the directory.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and
