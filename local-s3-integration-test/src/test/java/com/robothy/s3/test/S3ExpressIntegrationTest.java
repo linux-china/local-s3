@@ -5,27 +5,30 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.robothy.s3.rest.LocalS3;
 import com.robothy.s3.rest.LocalS3Builder;
 import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.HttpExecuteRequest;
+import software.amazon.awssdk.http.HttpExecuteResponse;
+import software.amazon.awssdk.http.SdkHttpClient;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Bucket;
@@ -37,7 +40,10 @@ import software.amazon.awssdk.services.s3.model.ListDirectoryBucketsResponse;
 import software.amazon.awssdk.services.s3.model.LocationType;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.model.ServerSideEncryption;
+import software.amazon.awssdk.services.s3.model.SessionMode;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 
 /**
  * An AWS SDK addresses a directory bucket of S3 Express One Zone, named {@code base-name--zone-id--x-s3}, the S3
@@ -52,7 +58,14 @@ class S3ExpressIntegrationTest {
 
   private static final String BUCKET = "express--usw2-az1--x-s3";
 
+  private static final String VIRTUAL_HOST = BUCKET + ".localhost";
+
   private final List<AutoCloseable> resources = new ArrayList<>();
+
+  /**
+   * The hosts that the clients of a test connected to.
+   */
+  private final Set<String> resolvedHosts = ConcurrentHashMap.newKeySet();
 
   @AfterEach
   void close() throws Exception {
@@ -62,10 +75,16 @@ class S3ExpressIntegrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void accessesADirectoryBucketWithSessionCredentials(boolean verifySignatures) throws Exception {
-    URI endpoint = start(verifySignatures);
-    S3Client s3 = s3(endpoint);
+  @CsvSource({
+      "true,  localhost, false, " + VIRTUAL_HOST,
+      "false, localhost, false, " + VIRTUAL_HOST,
+      "true,  localhost, true,  " + VIRTUAL_HOST,
+      "true,  127.0.0.1, false, 127.0.0.1",
+      "false, 127.0.0.1, false, 127.0.0.1"})
+  void accessesADirectoryBucketWithSessionCredentials(boolean verifySignatures, String endpointHost,
+                                                      boolean forcePathStyle, String requestedHost) {
+    URI endpoint = URI.create("http://" + endpointHost + ":" + start(verifySignatures).getPort());
+    S3Client s3 = s3(endpoint, false, forcePathStyle);
 
     s3.createBucket(b -> b.bucket(BUCKET).createBucketConfiguration(c -> c
         .location(l -> l.type(LocationType.AVAILABILITY_ZONE).name("usw2-az1"))
@@ -79,6 +98,8 @@ class S3ExpressIntegrationTest {
     s3.headBucket(b -> b.bucket(BUCKET));
     s3.deleteObject(b -> b.bucket(BUCKET).key("dir/b.txt"));
     s3.deleteBucket(b -> b.bucket(BUCKET));
+
+    assertEquals(Set.of(requestedHost), resolvedHosts);
   }
 
   @Test
@@ -95,6 +116,33 @@ class S3ExpressIntegrationTest {
     assertEquals("AES256", session.serverSideEncryptionAsString());
   }
 
+  @Test
+  void createsASessionWithTheRequestedEncryption() {
+    S3Client s3 = s3(start(true));
+
+    // The bucket of a session needn't exist.
+    CreateSessionResponse session = s3.createSession(b -> b.bucket(BUCKET)
+        .sessionMode(SessionMode.READ_ONLY)
+        .serverSideEncryption(ServerSideEncryption.AWS_KMS)
+        .ssekmsKeyId("my-key")
+        .ssekmsEncryptionContext("e30=")
+        .bucketKeyEnabled(true));
+    assertEquals(ServerSideEncryption.AWS_KMS, session.serverSideEncryption());
+    assertEquals("my-key", session.ssekmsKeyId());
+    assertEquals("e30=", session.ssekmsEncryptionContext());
+    assertEquals(true, session.bucketKeyEnabled());
+  }
+
+  @Test
+  void rejectsAnUnknownSessionMode() {
+    S3Client s3 = s3(start(true));
+
+    S3Exception e = assertThrows(S3Exception.class,
+        () -> s3.createSession(b -> b.bucket(BUCKET).sessionMode("WriteOnly")));
+    assertEquals(400, e.statusCode());
+    assertEquals("InvalidArgument", e.awsErrorDetails().errorCode());
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void listsTheDirectoryBucketsOnly(boolean verifySignatures) {
@@ -104,7 +152,7 @@ class S3ExpressIntegrationTest {
     List<String> directoryBuckets = List.of("a--usw2-az1--x-s3", "b--usw2-az1--x-s3", "c--use1-az4--x-s3");
     directoryBuckets.forEach(bucket -> s3.createBucket(b -> b.bucket(bucket)));
 
-    S3Client control = s3(endpoint, true);
+    S3Client control = s3(endpoint, true, false);
     ListDirectoryBucketsResponse all = control.listDirectoryBuckets(b -> { });
     assertEquals(directoryBuckets, all.buckets().stream().map(Bucket::name).toList());
     assertEquals("us-west-2", all.buckets().get(0).bucketRegion());
@@ -125,7 +173,7 @@ class S3ExpressIntegrationTest {
   @Test
   void rejectsAMaxDirectoryBucketsOutOfRange() {
     URI endpoint = start(false);
-    S3Client control = s3(endpoint, true);
+    S3Client control = s3(endpoint, true, false);
     S3Exception e = assertThrows(S3Exception.class, () -> control.listDirectoryBuckets(b -> b.maxDirectoryBuckets(1001)));
     assertEquals(400, e.statusCode());
     assertEquals("InvalidArgument", e.awsErrorDetails().errorCode());
@@ -146,13 +194,20 @@ class S3ExpressIntegrationTest {
             AwsBasicCredentials.create(ACCESS_KEY_ID, SECRET_ACCESS_KEY)))
         .s3Client(s3)
         .build()) {
-      URI url = presigner.presignGetObject(b -> b.signatureDuration(Duration.ofMinutes(1))
-          .getObjectRequest(r -> r.bucket(BUCKET).key("a.txt"))).url().toURI();
-      assertTrue(url.getRawQuery().contains("X-Amz-S3session-Token="), url::toString);
-      HttpResponse<String> response = HttpClient.newHttpClient()
-          .send(HttpRequest.newBuilder(url).build(), HttpResponse.BodyHandlers.ofString());
-      assertEquals(200, response.statusCode(), response.body());
-      assertEquals("Hello", response.body());
+      PresignedGetObjectRequest presigned = presigner.presignGetObject(b -> b.signatureDuration(Duration.ofMinutes(1))
+          .getObjectRequest(r -> r.bucket(BUCKET).key("a.txt")));
+      assertEquals(VIRTUAL_HOST, presigned.url().getHost());
+      assertTrue(presigned.url().getQuery().contains("X-Amz-S3session-Token="), presigned.url()::toString);
+
+      // Not the HTTP client of the JDK, which only connects to the hosts that the system resolves.
+      try (SdkHttpClient http = httpClient().build()) {
+        HttpExecuteResponse response = http.prepareRequest(HttpExecuteRequest.builder()
+            .request(presigned.httpRequest())
+            .build()).call();
+        String body = new String(response.responseBody().orElseThrow().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(200, response.httpResponse().statusCode(), body);
+        assertEquals("Hello", body);
+      }
     }
   }
 
@@ -167,38 +222,38 @@ class S3ExpressIntegrationTest {
     return URI.create("http://localhost:" + localS3.getPort());
   }
 
-  /**
-   * The SDK addresses a directory bucket virtual-hosted-style only, at {@code <bucket>.localhost}, which not every
-   * resolver maps to the loopback address, see {@code docs/deployment.md#virtual-hosted-style-requests}.
-   */
   private S3Client s3(URI endpoint) {
-    assumeTrue(resolvesToLoopback(BUCKET + "." + endpoint.getHost()),
-        "*." + endpoint.getHost() + " doesn't resolve to the loopback address.");
-    return s3(endpoint, false);
-  }
-
-  private static boolean resolvesToLoopback(String host) {
-    try {
-      return InetAddress.getByName(host).isLoopbackAddress();
-    } catch (UnknownHostException e) {
-      return false;
-    }
+    return s3(endpoint, false, false);
   }
 
   /**
    * {@code disableS3ExpressSessionAuth} is needed for ListDirectoryBuckets with SDK 2.59.x, see
    * {@code docs/apis.md#supported-amazon-s3-apis}.
    */
-  private S3Client s3(URI endpoint, boolean disableS3ExpressSessionAuth) {
+  private S3Client s3(URI endpoint, boolean disableS3ExpressSessionAuth, boolean forcePathStyle) {
     S3Client client = S3Client.builder()
         .endpointOverride(endpoint)
+        .httpClientBuilder(httpClient())
         .disableS3ExpressSessionAuth(disableS3ExpressSessionAuth)
+        .forcePathStyle(forcePathStyle)
         .region(Region.US_WEST_2)
         .credentialsProvider(StaticCredentialsProvider.create(
             AwsBasicCredentials.create(ACCESS_KEY_ID, SECRET_ACCESS_KEY)))
         .build();
     resources.add(client);
     return client;
+  }
+
+  /**
+   * Connects every host to the loopback address by itself, because the SDK addresses a directory bucket at
+   * {@code <bucket>.localhost}, which not every system resolves, see
+   * {@code docs/semantics.md#s3-express-one-zone-directory-buckets}.
+   */
+  private ApacheHttpClient.Builder httpClient() {
+    return ApacheHttpClient.builder().dnsResolver(host -> {
+      resolvedHosts.add(host);
+      return InetAddress.getAllByName("localhost");
+    });
   }
 
 }

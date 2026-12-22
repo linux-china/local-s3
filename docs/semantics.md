@@ -999,8 +999,10 @@ it answers any bucket, so that client code written for S3 Express One Zone runs 
 + **Session credentials**: the requests of the session are signed for the `s3express` service, and carry the session
   token in `x-amz-s3session-token`, or in `X-Amz-S3session-Token` for a presigned URL. LocalS3 accepts `s3express`
   wherever it accepts `s3`.
-+ By default the SDK addresses a directory bucket virtual-hosted style, e.g. `my-bucket--usw2-az1--x-s3.localhost:9090`,
-  so the host must resolve to LocalS3, which `*.localhost` does on most systems; with `forcePathStyle` it works as well.
++ **Addressing**: the AWS SDK for Java addresses a directory bucket virtual-hosted style, e.g.
+  `my-bucket--usw2-az1--x-s3.localhost:29090`, even with `forcePathStyle`, so the host must resolve to LocalS3, which
+  `*.localhost` doesn't on every system. With the IP address of LocalS3 as the endpoint, e.g. `http://127.0.0.1:29090`,
+  it addresses the bucket path-style, which needs no DNS.
 + The bucket behaves like a general purpose bucket otherwise: the `Location` and `Bucket` of the
   `CreateBucketConfiguration` are ignored, and versioning, which directory buckets lack, isn't refused.
 
