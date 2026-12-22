@@ -89,7 +89,7 @@ final class StsController implements RouterHttpRequestHandler {
   static String operation(RouterHttpRequest request) {
     try {
       String action = parameters(request).get("Action");
-      return ACTIONS.contains(action) ? action : UNKNOWN_ACTION_OPERATION;
+      return action != null && ACTIONS.contains(action) ? action : UNKNOWN_ACTION_OPERATION;
     } catch (StsException _) {
       return UNKNOWN_ACTION_OPERATION;
     }
@@ -255,13 +255,17 @@ final class StsController implements RouterHttpRequestHandler {
       }
       body = bytes.toString(0, (int) bytes.length(), StandardCharsets.UTF_8);
     }
-    new QueryStringDecoder(body, StandardCharsets.UTF_8, false)
-        .parameters()
-        .forEach((name, values) -> {
-          if (!values.isEmpty()) {
-            parameters.put(name, values.getFirst());
-          }
-        });
+    try {
+      new QueryStringDecoder(body, StandardCharsets.UTF_8, false)
+          .parameters()
+          .forEach((name, values) -> {
+            if (!values.isEmpty()) {
+              parameters.put(name, values.getFirst());
+            }
+          });
+    } catch (IllegalArgumentException _) {
+      throw validationError("The request body is not a form that is percent-encoded correctly.");
+    }
     return parameters;
   }
 

@@ -62,7 +62,7 @@ public enum S3ErrorCode {
   InvalidTag("InvalidTag", 400, "The tag provided was not a valid tag."),
   //InvalidTargetBucketForLogging("InvalidTargetBucketForLogging", 400, "The target bucket for logging does not exist, is not owned by you, or does not have the appropriate grants for the log-delivery group."),
   InvalidToken("InvalidToken", 400, "The provided token is malformed or otherwise invalid."),
-  //InvalidURI("InvalidURI", 400, "Couldn't parse the specified URI."),
+  InvalidURI("InvalidURI", 400, "Couldn't parse the specified URI."),
   KeyTooLongError("KeyTooLongError", 400, "Your key is too long."),
   MalformedACLError("MalformedACLError", 400, "The XML you provided was not well-formed or did not validate against our published schema."),
   MalformedPolicy("MalformedPolicy", 400, "Policies must be valid JSON and contain a Statement."),

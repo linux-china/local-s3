@@ -65,6 +65,25 @@ public class ObjectTaggingIntegrationTest {
     assertDoesNotThrow(() -> s3.deleteObjectTagging(DeleteObjectTaggingRequest.builder().bucket(bucketName).key(key).build()));
   }
 
+  /**
+   * An empty tag set is how a caller that sets the tags to a computed list removes the last one.
+   */
+  @LocalS3(buckets = "my-bucket")
+  @Test
+  void anEmptyTagSetRemovesTheTagsOfAnObjectAndOfABucket(S3Client s3) {
+    Tagging tagging = Tagging.builder().tagSet(Tag.builder().key("K1").value("V1").build()).build();
+    Tagging empty = Tagging.builder().tagSet(List.of()).build();
+    s3.putObject(b -> b.bucket("my-bucket").key("a").tagging(tagging), RequestBody.fromString("Hello"));
+    s3.putBucketTagging(b -> b.bucket("my-bucket").tagging(tagging));
+
+    s3.putObjectTagging(b -> b.bucket("my-bucket").key("a").tagging(empty));
+    s3.putBucketTagging(b -> b.bucket("my-bucket").tagging(empty));
+
+    assertTrue(s3.getObjectTagging(b -> b.bucket("my-bucket").key("a")).tagSet().isEmpty());
+    assertNull(s3.getObject(b -> b.bucket("my-bucket").key("a")).response().tagCount());
+    assertTrue(s3.getBucketTagging(b -> b.bucket("my-bucket")).tagSet().isEmpty());
+  }
+
   @LocalS3
   @Test
   void testPutObjectWithTagging(S3Client s3) throws Exception {

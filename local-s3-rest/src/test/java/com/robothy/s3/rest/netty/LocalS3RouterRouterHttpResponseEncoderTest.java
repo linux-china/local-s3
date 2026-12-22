@@ -5,13 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.robothy.netty.http.RouterHttpResponse;
 import com.robothy.s3.core.storage.CompositeInputStream;
 import com.robothy.s3.core.storage.ContentRetention;
 import com.robothy.s3.core.storage.Storage;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.DefaultFileRegion;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.EncoderException;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.LastHttpContent;
@@ -21,6 +24,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -71,6 +75,62 @@ class LocalS3RouterRouterHttpResponseEncoderTest {
     } finally {
       channel.finishAndReleaseAll();
     }
+  }
+
+  /**
+   * No header can carry a control character, which the metadata of an object may have all the same, so that the object
+   * stays readable.
+   */
+  @Test
+  void controlCharactersOfAHeaderAreSentAsSpaces() {
+    StreamingRouterHttpResponse response = new StreamingRouterHttpResponse();
+    response.status(HttpResponseStatus.OK)
+        .putHeader("Content-Type", "text/plain;\r\ncharset=utf-8\n")
+        .putHeader("x-amz-meta-a", " \u0000a\tb\u007F")
+        .putHeader("x-amz-meta-b", "\n")
+        .putHeader("x-amz-meta-c", "\u00e9 c");
+    response.stream(new ByteArrayInputStream("Hello".getBytes()));
+
+    EmbeddedChannel channel = new EmbeddedChannel(new LocalS3HttpResponseEncoder());
+    try {
+      assertTrue(channel.writeOutbound(response));
+      HttpResponse encoded = assertInstanceOf(HttpResponse.class, channel.readOutbound());
+      assertEquals("text/plain;  charset=utf-8", encoded.headers().get("Content-Type"));
+      assertEquals("a\tb", encoded.headers().get("x-amz-meta-a"));
+      assertEquals("", encoded.headers().get("x-amz-meta-b"));
+      assertEquals("\u00e9 c", encoded.headers().get("x-amz-meta-c"));
+    } finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  /** Nothing else closes the content of a response that isn't sent, e.g. the file of an object. */
+  @Test
+  void aResponseWithAnInvalidHeaderNameReleasesItsContent() {
+    AtomicInteger closed = new AtomicInteger();
+    StreamingRouterHttpResponse streaming = new StreamingRouterHttpResponse();
+    streaming.status(HttpResponseStatus.OK).putHeader("x-amz-meta-a b", "c");
+    streaming.stream(new ByteArrayInputStream("Hello".getBytes()) {
+      @Override
+      public void close() {
+        closed.incrementAndGet();
+      }
+    });
+    RouterHttpResponse buffered = new RouterHttpResponse();
+    buffered.status(HttpResponseStatus.OK).putHeader("x-amz-meta-a b", "c").write("Hello");
+
+    for (RouterHttpResponse response : List.of(streaming, buffered)) {
+      ByteBuf body = response.getBody();
+      EmbeddedChannel channel = new EmbeddedChannel(new LocalS3HttpResponseEncoder());
+      try {
+        assertThrows(EncoderException.class, () -> channel.writeOutbound(response));
+        assertNull(channel.readOutbound());
+        assertEquals(0, body.refCnt());
+      } finally {
+        channel.finishAndReleaseAll();
+      }
+    }
+    assertEquals(1, closed.get());
   }
 
   @Test

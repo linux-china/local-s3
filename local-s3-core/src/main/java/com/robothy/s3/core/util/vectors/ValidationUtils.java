@@ -5,6 +5,7 @@ import com.robothy.s3.core.exception.vectors.LocalS3VectorException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Utility class for validating S3 Vectors operation parameters.
@@ -42,6 +43,18 @@ public class ValidationUtils {
     if (prefix.length() < MIN_PREFIX_LENGTH || prefix.length() > MAX_PREFIX_LENGTH) {
       throw new LocalS3VectorException(LocalS3VectorErrorType.INVALID_REQUEST,
           "prefix length must be between " + MIN_PREFIX_LENGTH + " and " + MAX_PREFIX_LENGTH + " characters");
+    }
+  }
+
+  /**
+   * Validates that no key of a list of vector keys is {@code null}, which a JSON array may hold.
+   *
+   * @param keys the keys to validate
+   * @throws LocalS3VectorException if one of them is null
+   */
+  public static void validateNoNullKey(List<String> keys) {
+    if (keys.stream().anyMatch(Objects::isNull)) {
+      throw new LocalS3VectorException(LocalS3VectorErrorType.VALIDATION, "A vector key cannot be null");
     }
   }
 

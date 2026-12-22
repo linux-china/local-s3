@@ -3,6 +3,7 @@ package com.robothy.s3.rest.netty;
 import com.robothy.netty.http.RouterHttpResponse;
 import com.robothy.s3.core.storage.CompositeInputStream;
 import com.robothy.s3.core.storage.FileRegionInputStream;
+import com.robothy.s3.rest.utils.HeaderValues;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.DefaultFileRegion;
 import io.netty.handler.codec.MessageToMessageEncoder;
@@ -11,6 +12,7 @@ import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpChunkedInput;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.LastHttpContent;
@@ -41,14 +43,14 @@ public class LocalS3HttpResponseEncoder extends MessageToMessageEncoder<RouterHt
     InputStream bodyStream = msg instanceof StreamingRouterHttpResponse streaming ? streaming.getBodyStream() : null;
     if (bodyStream == null) {
       FullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, msg.getStatus(), msg.getBody());
-      msg.getAllHeaders().forEach(response.headers()::set);
+      setHeaders(msg, response.headers());
       out.add(response);
       return;
     }
 
-    msg.getBody().release();
     DefaultHttpResponse response = new DefaultHttpResponse(HttpVersion.HTTP_1_1, msg.getStatus());
-    msg.getAllHeaders().forEach(response.headers()::set);
+    setHeaders(msg, response.headers());
+    msg.getBody().release();
     if (!response.headers().contains(HttpHeaderNames.CONTENT_LENGTH)) {
       HttpUtil.setTransferEncodingChunked(response, true);
     }
@@ -65,6 +67,25 @@ public class LocalS3HttpResponseEncoder extends MessageToMessageEncoder<RouterHt
       case FileRegionInputStream file -> out.add(new HttpChunkedInput(new ChunkedNioFile(
           file.getChannel(), file.getPosition(), file.getCount(), STREAM_CHUNK_SIZE)));
       default -> out.add(new HttpChunkedInput(new ChunkedStream(bodyStream, STREAM_CHUNK_SIZE)));
+    }
+  }
+
+  /**
+   * Netty rejects a value with a control character, which the metadata of an object may have if an embedding application
+   * or an earlier version stored it, so that nobody could read the object. A header that is rejected all the same, e.g.
+   * for its name, fails the response, whose content nothing else would close.
+   */
+  private static void setHeaders(RouterHttpResponse msg, HttpHeaders headers) {
+    try {
+      msg.getAllHeaders().forEach((name, values) ->
+          headers.set(name, values.stream().map(HeaderValues::toHeaderValue).toList()));
+    } catch (RuntimeException e) {
+      if (msg instanceof StreamingRouterHttpResponse streaming) {
+        streaming.discard();
+      } else {
+        msg.getBody().release();
+      }
+      throw e;
     }
   }
 

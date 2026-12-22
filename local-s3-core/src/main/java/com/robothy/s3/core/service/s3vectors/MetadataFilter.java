@@ -280,7 +280,7 @@ public class MetadataFilter {
         if (fieldValue == null || !fieldValue.isNumber()) {
             return false;
         }
-        return accepts.test(Double.compare(fieldValue.doubleValue(), targetValue.doubleValue()));
+        return accepts.test(compareNumbers(fieldValue, targetValue));
     }
 
     /**
@@ -322,6 +322,15 @@ public class MetadataFilter {
     }
 
     /**
+     * Compare two numbers as doubles. An integer beyond the range of a double is an infinity here, whereas
+     * {@code JsonNode.doubleValue()} throws for it: one such value in the metadata of a vector would fail every query
+     * that filters by it.
+     */
+    private static int compareNumbers(JsonNode number1, JsonNode number2) {
+        return Double.compare(number1.numberValue().doubleValue(), number2.numberValue().doubleValue());
+    }
+
+    /**
      * Check if two JsonNodes are equal, handling different numeric types.
      */
     private static boolean nodesEqual(JsonNode node1, JsonNode node2) {
@@ -334,7 +343,7 @@ public class MetadataFilter {
 
         // Handle numeric comparisons
         if (node1.isNumber() && node2.isNumber()) {
-            return Double.compare(node1.doubleValue(), node2.doubleValue()) == 0;
+            return compareNumbers(node1, node2) == 0;
         }
 
         // Use Jackson's built-in equality for other types

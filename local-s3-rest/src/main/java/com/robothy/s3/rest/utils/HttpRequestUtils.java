@@ -55,7 +55,7 @@ public final class HttpRequestUtils {
         if (bodyBytes.length == 0 || new String(bodyBytes, StandardCharsets.UTF_8).trim().isEmpty()) {
             return createDefaultRequest(requestClass);
         }
-        return objectMapper.readValue(bodyBytes, requestClass);
+        return read(bodyBytes, requestClass, objectMapper);
     }
 
     /**
@@ -75,7 +75,18 @@ public final class HttpRequestUtils {
             throw new LocalS3VectorException(LocalS3VectorErrorType.INVALID_REQUEST,
                 "Request body is required for " + requestClass.getSimpleName());
         }
-        return objectMapper.readValue(bodyBytes, requestClass);
+        return read(bodyBytes, requestClass, objectMapper);
+    }
+
+    /**
+     * Jackson reads the document {@code null} as no request at all, which the controllers don't expect.
+     */
+    private static <T> T read(byte[] bodyBytes, Class<T> requestClass, ObjectMapper objectMapper) {
+        T request = objectMapper.readValue(bodyBytes, requestClass);
+        if (request == null) {
+            throw new LocalS3VectorException(LocalS3VectorErrorType.VALIDATION, "The request body must be a JSON object.");
+        }
+        return request;
     }
 
     /**

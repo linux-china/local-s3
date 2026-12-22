@@ -515,14 +515,24 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     }
     // Only '&' separates parameters, like S3; netty also splits at ';' by default, so "prefix=a;b" became two.
     QueryStringDecoder queryStringDecoder = QueryStringDecoder.builder().semicolonIsNormalChar(true).build(uri);
+    String path;
+    Map<String, List<String>> parameters;
+    try {
+      path = queryStringDecoder.path();
+      parameters = new HashMap<>(queryStringDecoder.parameters());
+    } catch (IllegalArgumentException _) {
+      // An escape that isn't two hexadecimal digits, e.g. %zz.
+      reject(ctx, S3ErrorCode.InvalidURI, S3ErrorCode.InvalidURI.description());
+      return false;
+    }
 
     builder = RouterHttpRequest.builder()
         .method(request.method())
         .uri(uri)
         .httpVersion(request.protocolVersion())
         .headers(headers)
-        .path(queryStringDecoder.path())
-        .params(new HashMap<>(queryStringDecoder.parameters()));
+        .path(path)
+        .params(parameters);
 
     digestAlgorithms = null;
     if (hasBody(request, contentLength)) {

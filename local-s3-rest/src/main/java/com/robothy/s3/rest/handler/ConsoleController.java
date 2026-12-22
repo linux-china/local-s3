@@ -712,7 +712,7 @@ class ConsoleController implements RouterHttpRequestHandler {
         throw new IllegalArgumentException("The body must list the parts as {\"parts\": [{\"partNumber\": 1, "
             + "\"etag\": \"...\"}]}.", e);
       }
-      if (given == null || given.parts() == null || given.parts().isEmpty()) {
+      if (given == null || given.parts() == null || given.parts().isEmpty() || given.parts().contains(null)) {
         throw new IllegalArgumentException("The body must list the parts of the upload.");
       }
       List<CompleteMultipartUploadPartOption> parts = given.parts().stream()

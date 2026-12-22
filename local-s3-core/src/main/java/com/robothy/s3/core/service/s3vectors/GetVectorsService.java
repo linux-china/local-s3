@@ -43,6 +43,7 @@ public interface GetVectorsService extends S3VectorsMetadataAware, S3VectorsStor
         if (keys.size() > 100) {
             throw new LocalS3VectorException(LocalS3VectorErrorType.INVALID_REQUEST, "Cannot get more than 100 vectors at once");
         }
+        ValidationUtils.validateNoNullKey(keys);
     }
 
     /**

@@ -285,6 +285,11 @@ class StsIntegrationTest {
     assertAccessDenied(() -> s3.createBucket(b -> b.bucket("another")));
     assertAccessDenied(() -> s3.listBuckets());
 
+    // An object with an empty key is not denied by the policy: it rejects the request, like without a policy.
+    S3Exception malformed = assertThrows(S3Exception.class, () -> s3.deleteObjects(b -> b.bucket("warehouse")
+        .delete(d -> d.objects(ObjectIdentifier.builder().key("tables/t1/copy.txt").build(),
+            ObjectIdentifier.builder().key("").build()))));
+    assertEquals("MalformedXML", malformed.awsErrorDetails().errorCode());
     // Each object of a DeleteObjects is authorized on its own, and reported as an error of its own if denied.
     DeleteObjectsResponse deleted = s3.deleteObjects(b -> b.bucket("warehouse").delete(d -> d.objects(
         ObjectIdentifier.builder().key("tables/t1/copy.txt").build(),

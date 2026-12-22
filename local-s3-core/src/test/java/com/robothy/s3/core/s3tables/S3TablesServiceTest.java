@@ -33,6 +33,7 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -900,6 +901,30 @@ class S3TablesServiceTest {
       assertEquals(1, s3Tables.listNamespaces(arn, null, null, size).path("namespaces").size());
       assertEquals(1, s3Tables.listTables(arn, null, null, null, size).path("tables").size());
     }
+  }
+
+  /**
+   * Tags that can't be read fail the request before anything is stored, so that the corrected request isn't answered
+   * with a conflict.
+   */
+  @Test
+  void invalidTagsLeaveNoTableBucketAndNoTableBehind() {
+    ObjectNode invalidTags = IcebergJson.read("{\"team\":{\"name\":\"data\"}}");
+    ObjectNode bucket = IcebergJson.newObject();
+    bucket.put("name", "tagged");
+    bucket.set("tags", invalidTags);
+    assertThrows(JsonNodeException.class, () -> s3Tables.createTableBucket(bucket));
+    String arn = createTableBucket("tagged");
+
+    s3Tables.createNamespace(arn, namespaceRequest("db"));
+    ObjectNode table = IcebergJson.newObject();
+    table.put("name", "orders");
+    table.put("format", "ICEBERG");
+    table.set("metadata", IcebergJson.read(SCHEMA));
+    table.set("tags", invalidTags);
+    assertThrows(JsonNodeException.class, () -> s3Tables.createTable(arn, "db", table));
+    assertTrue(s3Tables.listTables(arn, "db", null, null, null).path("tables").isEmpty());
+    assertFalse(createTable(arn, "db", "orders").path("tableARN").asString().isEmpty());
   }
 
   private String createTableBucket(String name) {

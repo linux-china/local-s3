@@ -519,6 +519,22 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   behavior: an object that an earlier version wrote for the key `/a` is stored as `a` in its data directory and stays
   there, so read it as `a`, or copy it to `/a`.
 
++ **An object whose metadata has a line break can be read.** A form upload or the `put_object` tool of the MCP server
+  could store a `Content-Type` or an `x-amz-meta-*` with a line break or another control character, which no HTTP header
+  can carry: every `GetObject` and `HeadObject` of it then closed the connection without an answer or a log message, and
+  left the file of a `PERSISTENCE` service open until the next garbage collection. So did a `response-*` parameter with
+  one. Such requests are rejected now, with `400 InvalidArgument` or an error of the tool, and so is a form with an
+  `x-amz-meta-*` field whose name no header can have. An object that is stored with such a value is answered with spaces
+  in the place of the control characters; see [request validation](docs/semantics.md#request-validation).
++ `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
+  `Tagging` without a `TagSet` is answered `400 MalformedXML`.
++ **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a
+  URL that isn't percent-encoded correctly, `DeleteObjects` with an `Object` without a `Key`, an STS form without an
+  `Action`, and a value of the wrong type or out of range in a request of KMS, MCP, S3 Vectors, S3 Tables or the Iceberg
+  REST catalog, whose clients took the `500` for a commit of unknown state. See
+  [malformed requests](docs/semantics.md#malformed-requests). `CreateTable` and `CreateTableBucket` of S3 Tables with
+  invalid `tags` no longer leave the table or the bucket behind.
+
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and
   writes reflectively, which missed many, e.g. a getter of the error document, so the request failed, and so did the

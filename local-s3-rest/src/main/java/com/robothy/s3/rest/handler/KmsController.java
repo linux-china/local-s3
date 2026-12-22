@@ -361,6 +361,9 @@ final class KmsController implements RouterHttpRequestHandler {
     }
     Map<String, String> context = new LinkedHashMap<>();
     for (Map.Entry<String, JsonNode> entry : node.properties()) {
+      if (!entry.getValue().isValueNode() || entry.getValue().isNull()) {
+        throw validationError("Value at 'encryptionContext' failed to satisfy constraint: Map value must be a string");
+      }
       context.put(entry.getKey(), entry.getValue().asString());
     }
     return context;
@@ -394,7 +397,13 @@ final class KmsController implements RouterHttpRequestHandler {
   private static Optional<String> string(ObjectNode body, String name) {
     return Optional.ofNullable(body.get(name))
         .filter(node -> !node.isNull())
-        .map(JsonNode::asString)
+        .map(node -> {
+          if (!node.isValueNode()) {
+            throw validationError("Value at '" + Character.toLowerCase(name.charAt(0)) + name.substring(1)
+                + "' failed to satisfy constraint: Member must be a string");
+          }
+          return node.asString();
+        })
         .filter(value -> !value.isEmpty());
   }
 
@@ -403,9 +412,9 @@ final class KmsController implements RouterHttpRequestHandler {
     if (node == null || node.isNull()) {
       return Optional.empty();
     }
-    if (!node.isIntegralNumber()) {
+    if (!node.isIntegralNumber() || !node.canConvertToInt()) {
       throw validationError("Value at '" + Character.toLowerCase(name.charAt(0)) + name.substring(1)
-          + "' failed to satisfy constraint: Member must be an integer");
+          + "' failed to satisfy constraint: Member must be a 32-bit integer");
     }
     return Optional.of(node.asInt());
   }

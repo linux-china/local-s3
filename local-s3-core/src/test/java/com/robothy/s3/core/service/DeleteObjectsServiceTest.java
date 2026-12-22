@@ -32,6 +32,7 @@ import com.robothy.s3.datatypes.response.S3Error;
 import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -116,12 +117,12 @@ class DeleteObjectsServiceTest extends LocalS3ServiceTestBase {
   }
 
   /**
-   * Like Amazon S3, a request deletes at most 1000 objects, and at least one: any other request is rejected with
-   * {@code MalformedXML} as a whole, before an object is deleted.
+   * Like Amazon S3, a request deletes at most 1000 objects, and at least one, each named by its key: any other request
+   * is rejected with {@code MalformedXML} as a whole, before an object is deleted.
    */
   @MethodSource("localS3Services")
   @ParameterizedTest
-  void rejectsRequestsWithoutObjectsOrWithMoreThan1000(BucketService bucketService, ObjectService objectService) {
+  void rejectsRequestsWithoutObjectsOrKeysOrWithMoreThan1000(BucketService bucketService, ObjectService objectService) {
     String bucketName = "my-bucket";
     bucketService.createBucket(bucketName);
     objectService.putObject(bucketName, "a.txt", PutObjectOptions.builder()
@@ -133,7 +134,10 @@ class DeleteObjectsServiceTest extends LocalS3ServiceTestBase {
         .mapToObj(i -> new ObjectIdentifier(i == 0 ? "a.txt" : "key-" + i, null))
         .toList();
     for (DeleteObjectsRequest request : List.of(new DeleteObjectsRequest(tooMany, false),
-        new DeleteObjectsRequest(List.of(), false), new DeleteObjectsRequest(null, true))) {
+        new DeleteObjectsRequest(List.of(), false), new DeleteObjectsRequest(null, true),
+        new DeleteObjectsRequest(List.of(new ObjectIdentifier("a.txt", null), new ObjectIdentifier(null, null)), false),
+        new DeleteObjectsRequest(List.of(new ObjectIdentifier("a.txt", null), new ObjectIdentifier("", null)), false),
+        new DeleteObjectsRequest(Arrays.asList(new ObjectIdentifier("a.txt", null), null), false))) {
       LocalS3Exception rejected = assertThrows(LocalS3Exception.class,
           () -> objectService.deleteObjects(bucketName, request));
       assertEquals(S3ErrorCode.MalformedXML, rejected.getS3ErrorCode());

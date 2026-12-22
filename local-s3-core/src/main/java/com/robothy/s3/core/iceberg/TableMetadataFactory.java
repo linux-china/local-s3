@@ -187,6 +187,27 @@ final class TableMetadataFactory {
   }
 
   /**
+   * Check that the {@code fields} of a partition spec are a list of objects, before their properties are read.
+   *
+   * @param fields the fields; missing or {@code null} for none.
+   * @throws IcebergCatalogException if they aren't.
+   */
+  static void requirePartitionFields(JsonNode fields) {
+    if (fields.isMissingNode() || fields.isNull()) {
+      return;
+    }
+    if (!fields.isArray()) {
+      throw IcebergCatalogException.badRequest("Invalid partition spec: fields must be a list, not " + fields + ".");
+    }
+    for (JsonNode field : fields) {
+      if (!field.isObject()) {
+        throw IcebergCatalogException.badRequest("Invalid partition spec: a field must be an object, not " + field
+            + ".");
+      }
+    }
+  }
+
+  /**
    * The partition spec of a create request, registered as spec {@code 0}. A request without one, or with an empty
    * one, gets the unpartitioned spec.
    *
@@ -198,8 +219,9 @@ final class TableMetadataFactory {
     spec.put("spec-id", 0);
     ArrayNode fields = IcebergJson.newArray();
     if (requested != null && requested.isObject()) {
-      JsonNode requestedFields = requested.get("fields");
-      if (requestedFields != null && requestedFields.isArray()) {
+      JsonNode requestedFields = requested.path("fields");
+      requirePartitionFields(requestedFields);
+      if (requestedFields.isArray()) {
         int nextFieldId = PARTITION_FIELD_ID_START;
         for (JsonNode requestedField : requestedFields) {
           ObjectNode field = (ObjectNode) requestedField.deepCopy();

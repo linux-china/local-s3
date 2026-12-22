@@ -197,6 +197,12 @@ class ConsoleTest {
       assertEquals(400, send(localS3, "PUT", "/_admin/ui/multipart?" + upload + "&partNumber=x", null, "x",
           CONSOLE_HEADER).statusCode());
 
+      for (String malformed : List.of("", "null", "{}", "{\"parts\":[]}", "{\"parts\":[null]}", "{\"parts\":[{}]}",
+          "{\"parts\":[{\"partNumber\":\"x\"}]}")) {
+        assertEquals(400, send(localS3, "POST", "/_admin/ui/multipart/complete?" + upload, null, malformed,
+            CONSOLE_HEADER).statusCode(), malformed);
+      }
+
       HttpResponse<String> completed = send(localS3, "POST", "/_admin/ui/multipart/complete?" + upload, null,
           "{\"parts\":[" + parts + "]}", CONSOLE_HEADER);
       assertEquals(200, completed.statusCode(), completed.body());

@@ -29,7 +29,8 @@ class PutBucketTaggingController implements RouterHttpRequestHandler {
     String bucketName = RequestAssertions.assertBucketNameProvided(request);
 
     try(InputStream inputStream = RequestUtils.getBody(request).getDecodedBody()) {
-      Tagging tagging = xmlMapper.readValue(RequestUtils.readConfigurationBody(inputStream), Tagging.class);
+      Tagging tagging = RequestAssertions.assertTagSetProvided(
+          xmlMapper.readValue(RequestUtils.readConfigurationBody(inputStream), Tagging.class));
       bucketService.putTagging(bucketName, tagging.toCollection());
     }
     // Amazon S3 answers 204 No Content, like DeleteBucketTagging.

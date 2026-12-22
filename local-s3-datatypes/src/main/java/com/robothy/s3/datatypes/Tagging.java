@@ -53,12 +53,12 @@ public class Tagging {
    * @return a {@linkplain Collection} that contains tags.
    */
   public Collection<Map<String, String>> toCollection() {
-    Collection<Map<String, String>> collection = new ArrayList<>(tagSets.size());
+    Collection<Map<String, String>> collection = new ArrayList<>();
 
-    if (Objects.nonNull(tagSets) && !tagSets.isEmpty()) {
+    if (Objects.nonNull(tagSets)) {
       tagSets.forEach(tagSet -> {
         Map<String, String> tags = new HashMap<>();
-        if (Objects.nonNull(tagSet.tags)) {
+        if (Objects.nonNull(tagSet) && Objects.nonNull(tagSet.tags)) {
           tagSet.tags.forEach(tag -> tags.put(tag.getKey(), tag.getValue()));
         }
         collection.add(tags);
@@ -89,10 +89,17 @@ public class Tagging {
   /**
    * Convert tagging to a 2-D string array.
    *
-   * @return a (n x 2) array.
+   * @return a (n x 2) array; empty if there are no tags.
    */
   public String[][] toArrays() {
-    return this.tagSets.stream().flatMap(it -> it.tags.stream()).map(tag -> new String[]{tag.key, tag.value})
+    if (tagSets == null) {
+      return new String[0][];
+    }
+    // An empty TagSet element is read as a tag set without a list, or as none at all.
+    return tagSets.stream()
+        .filter(tagSet -> tagSet != null && tagSet.tags != null)
+        .flatMap(tagSet -> tagSet.tags.stream())
+        .map(tag -> new String[]{tag.key, tag.value})
         .toArray(String[][]::new);
   }
 

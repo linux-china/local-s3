@@ -11,6 +11,7 @@ import io.netty.handler.codec.http.HttpHeaderNames;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -177,12 +178,12 @@ public final class SystemMetadataHeaders {
   public static void addResponseHeaders(RouterHttpRequest request, RouterHttpResponse response, String contentType,
                                         SystemMetadata systemMetadata) {
     String contentTypeHeader = HttpHeaderNames.CONTENT_TYPE.toString();
-    response.putHeader(contentTypeHeader, request.parameter(RESPONSE_PARAMETER_PREFIX + contentTypeHeader)
+    response.putHeader(contentTypeHeader, override(request, RESPONSE_PARAMETER_PREFIX + contentTypeHeader)
         .orElseGet(() -> contentType == null ? DEFAULT_CONTENT_TYPE : contentType));
     for (Header header : Header.values()) {
       String value = systemMetadata == null ? null : header.getter.apply(systemMetadata);
       ResponseUtils.putHeaderIfPresent(response, header.headerName,
-          request.parameter(header.overrideParameter()).orElse(value));
+          override(request, header.overrideParameter()).orElse(value));
     }
     // Answered only for a storage class other than STANDARD, like Amazon S3 does.
     if (systemMetadata != null) {
@@ -190,6 +191,10 @@ public final class SystemMetadataHeaders {
       ResponseUtils.putHeaderIfPresent(response, AmzHeaderNames.X_AMZ_WEBSITE_REDIRECT_LOCATION,
           systemMetadata.getWebsiteRedirectLocation());
     }
+  }
+
+  private static Optional<String> override(RouterHttpRequest request, String parameter) {
+    return request.parameter(parameter).map(value -> HeaderValues.requireNoControlCharacter(parameter, value));
   }
 
 }

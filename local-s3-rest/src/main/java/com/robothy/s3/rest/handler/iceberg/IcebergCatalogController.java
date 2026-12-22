@@ -10,6 +10,7 @@ import com.robothy.s3.core.iceberg.IcebergJson;
 import com.robothy.s3.core.s3tables.S3TablesArn;
 import com.robothy.s3.core.s3tables.S3TablesService;
 import com.robothy.s3.rest.handler.AwsSignatureV4RequestSigner;
+import com.robothy.s3.rest.utils.RequestBodyValues;
 import com.robothy.s3.rest.utils.RequestPaths;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import io.netty.buffer.ByteBuf;
@@ -22,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -168,6 +170,12 @@ public final class IcebergCatalogController implements RouterHttpRequestHandler 
     } catch (IcebergCatalogException e) {
       writeError(response, e.status(), e.type(), e.getMessage());
     } catch (RuntimeException e) {
+      Optional<String> malformed = RequestBodyValues.describeMalformed(e, () -> body(request));
+      if (malformed.isPresent()) {
+        IcebergCatalogException badRequest = IcebergCatalogException.badRequest(malformed.get());
+        writeError(response, badRequest.status(), badRequest.type(), badRequest.getMessage());
+        return;
+      }
       log.warn("The Iceberg catalog failed to answer {} {}.", request.getMethod(), request.getPath(), e);
       writeError(response, 500, "ServiceFailureException", String.valueOf(e.getMessage()));
     }

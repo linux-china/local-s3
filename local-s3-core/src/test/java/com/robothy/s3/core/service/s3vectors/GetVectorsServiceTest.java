@@ -3,6 +3,8 @@ package com.robothy.s3.core.service.s3vectors;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.robothy.s3.core.exception.vectors.LocalS3VectorErrorType;
+import com.robothy.s3.core.exception.vectors.LocalS3VectorException;
 import com.robothy.s3.core.model.internal.s3vectors.LocalS3VectorsMetadata;
 import com.robothy.s3.core.model.internal.s3vectors.VectorBucketMetadata;
 import com.robothy.s3.core.model.internal.s3vectors.VectorIndexMetadata;
@@ -12,6 +14,7 @@ import com.robothy.s3.core.storage.s3vectors.VectorStorage;
 import com.robothy.s3.datatypes.s3vectors.response.GetVectorsResponse;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +46,15 @@ class GetVectorsServiceTest {
     assertEquals(1, response.vectors().size());
     assertEquals("vector1", response.vectors().getFirst().key());
     assertEquals(List.of("missing"), response.errorVectorKeys());
+  }
+
+  @Test
+  void getVectors_withNullKey_isRejected() {
+    TestGetVectorsService service = new TestGetVectorsService();
+
+    LocalS3VectorException rejected = assertThrows(LocalS3VectorException.class,
+        () -> service.getVectors("bucket", "index", Arrays.asList("vector1", null), true, false));
+    assertEquals(LocalS3VectorErrorType.VALIDATION, rejected.getErrorType());
   }
 
   @Test

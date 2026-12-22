@@ -435,6 +435,7 @@ final class IcebergMetadataUpdater {
 
   private static void addSpec(ObjectNode metadata, JsonNode update) {
     ObjectNode spec = objectField(update, "spec");
+    TableMetadataFactory.requirePartitionFields(spec.path("fields"));
     ArrayNode specs = array(metadata, "partition-specs");
     // Field IDs don't take part, like PartitionSpec.compatibleWith: a client re-adding a spec may not know them.
     JsonNode same = findSame(specs, existing -> samePartitionFields(existing.path("fields"), spec.path("fields")));

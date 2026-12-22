@@ -10,6 +10,7 @@ import com.robothy.s3.core.s3tables.S3TablesArn;
 import com.robothy.s3.core.s3tables.S3TablesException;
 import com.robothy.s3.core.s3tables.S3TablesService;
 import com.robothy.s3.rest.constants.AmzHeaderNames;
+import com.robothy.s3.rest.utils.RequestBodyValues;
 import com.robothy.s3.rest.utils.RequestPaths;
 import com.robothy.s3.rest.utils.SigV4Requests;
 import com.robothy.s3.rest.utils.ResponseUtils;
@@ -20,6 +21,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -133,6 +135,11 @@ public final class S3TablesController implements RouterHttpRequestHandler {
     } catch (LocalS3Exception e) {
       writeError(response, 400, "BadRequestException", String.valueOf(e.getMessage()));
     } catch (RuntimeException e) {
+      Optional<String> malformed = RequestBodyValues.describeMalformed(e, () -> body(request));
+      if (malformed.isPresent()) {
+        writeError(response, 400, "BadRequestException", malformed.get());
+        return;
+      }
       log.warn("The S3 Tables API failed to answer {} {}.", request.getMethod(), request.getPath(), e);
       writeError(response, 500, "InternalServerErrorException", String.valueOf(e.getMessage()));
     }

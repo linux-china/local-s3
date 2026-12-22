@@ -67,9 +67,8 @@ class DeleteObjectsController extends ObjectHttpRequestHandler {
         List<ObjectIdentifier> objects = deleteObjectsRequest.getObjects();
         Optional<SessionPolicy> policy = sessionPolicyAuthorizer == null ? Optional.empty()
                 : sessionPolicyAuthorizer.policy(request);
-        // A request of no object or of too many is rejected as a whole by the service.
-        if (policy.isEmpty() || objects == null || objects.isEmpty()
-                || objects.size() > DeleteObjectsService.MAX_OBJECTS) {
+        // A request that isn't well-formed is rejected as a whole by the service.
+        if (policy.isEmpty() || !DeleteObjectsService.isWellFormed(objects)) {
             return List.of();
         }
         List<ObjectIdentifier> allowed = new ArrayList<>(objects.size());

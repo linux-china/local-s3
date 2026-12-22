@@ -8,6 +8,7 @@ Amazon S3 would refuse.
 
 - [Stored, not applied](#stored-not-applied)
 - [Request validation](#request-validation)
+- [Malformed requests](#malformed-requests)
 - [Conditional requests](#conditional-requests)
 - [Range requests](#range-requests)
 - [Versioning](#versioning)
@@ -133,6 +134,9 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   `LOCAL_S3_ACCEPT_CHUNKED_UPLOADS=false` or `local-s3.accept-chunked-uploads=false` answer `411` like Amazon S3, e.g.
   to test that a client declares the length of what it uploads. The `aws-chunked` bodies of the AWS SDKs declare their
   length in `x-amz-decoded-content-length` and aren't affected.
++ A `Tagging` document must have a `TagSet`, otherwise `PutObjectTagging`, `PutBucketTagging` and a form upload answer
+  `400 MalformedXML`. An empty one, `<TagSet/>`, is valid and removes the tags, e.g. a `putObjectTagging` with an empty
+  list of an AWS SDK.
 + The tags of `PutObjectTagging` are within the
   [limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-tagging.html) of Amazon S3: at most 10, each
   with a unique key of 1 to 128 characters and a value of at most 256; otherwise `400 InvalidTag`, and the object keeps
@@ -150,13 +154,44 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
 + A `Content-MD5` of `PutObject` or `UploadPart` that isn't the base64 of an MD5 digest, e.g. an empty one, answers
   `400 InvalidDigest` before the content is read; one that doesn't match the content answers `400 BadDigest`, and a
   rejected part isn't stored.
-+ `DeleteObjects` takes 1 to 1000 objects, otherwise `400 MalformedXML`. An object that can't be deleted is reported as
-  an `<Error>` of its own, with its S3 error, and the other objects are still deleted. An unexpected failure, e.g. an
-  I/O error of the storage, fails the whole request with `500 InternalError` and deletes none of the objects of a
-  `PERSISTENCE` service.
++ **A value that a response answers as a header has no control characters**, line breaks included, since no HTTP header
+  can carry one. A field of a [form upload](#browser-form-uploads-post-object) that `GetObject` answers as a header, e.g.
+  `Content-Type` or `x-amz-meta-*`, or a `response-*` parameter of `GetObject` with one answers `400 InvalidArgument`,
+  and the `put_object` tool of the [MCP server](deployment.md#mcp-server) an error. So does an `x-amz-meta-*` field whose
+  name can't be the one of a header, e.g. with a space. Which error Amazon S3 answers to such a form hasn't been checked
+  against it. An object that holds such a value anyway, because an embedding application or
+  an earlier version stored it, stays readable: each control character is answered as a space, as
+  [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5) has a recipient read it, and the value without
+  the whitespace around it.
++ `DeleteObjects` takes 1 to 1000 objects, each with a `Key`, otherwise `400 MalformedXML`, and no object is deleted. An
+  object that can't be deleted is reported as an `<Error>` of its own, with its S3 error, and the other objects are
+  still deleted. An unexpected failure, e.g. an I/O error of the storage, fails the whole request with
+  `500 InternalError` and deletes none of the objects of a `PERSISTENCE` service.
 + `x-amz-expected-bucket-owner` and `x-amz-source-expected-bucket-owner` are **accepted and ignored**: LocalS3 has one
   account, which owns every bucket, so a request never fails with `403 AccessDenied` for naming another owner. A test
   that relies on that check must run against Amazon S3.
+
+## Malformed requests
+
+A request that can't be read as its operation, because a value has the wrong type, is out of range or is missing where
+it can't be, or because the document isn't well-formed or is nested deeper than 500 levels, is an **error of the
+client**: every protocol answers it with an error of its own, a `4xx` in all of them but MCP, which an SDK reports at
+once instead of retrying it like a `5xx`. A rejected request changes nothing.
+
+| Protocol | Error |
+|---|---|
+| Any, a URL that isn't percent-encoded correctly, e.g. `/bucket/%zz` | `400 InvalidURI`, as an `<Error>` document of S3 |
+| Amazon S3 | `400 MalformedXML` for a document; see [request validation](#request-validation) for single values |
+| S3 Vectors | `400 ValidationException` |
+| S3 Tables | `400 BadRequestException` |
+| Iceberg REST catalog | `400 IllegalArgumentException` |
+| [KMS](#the-kms-endpoint) | `400 ValidationException`, or `400 SerializationException` for a body that isn't a JSON object |
+| STS | `400 ValidationError`, or `400 MissingAction` for a form without an `Action` |
+| [MCP](deployment.md#mcp-server) | `200` with a tool result whose `isError` is `true`, or a JSON-RPC error |
+
+S3 Tables and the Iceberg REST catalog name the value, and its place in the request if no other place has the same
+value, e.g. `/updates/0/schema-id`. Some values of another type that can be read as the one of their field are accepted,
+like `"5"` for a number.
 
 ## Conditional requests
 

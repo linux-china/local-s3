@@ -36,6 +36,7 @@ public interface DeleteVectorsService extends S3VectorsMetadataAware, S3VectorsS
     if (keys.size() > 500) {
       throw new LocalS3VectorException(LocalS3VectorErrorType.INVALID_REQUEST, "Cannot delete more than 500 vectors at once");
     }
+    ValidationUtils.validateNoNullKey(keys);
   }
 
   /**

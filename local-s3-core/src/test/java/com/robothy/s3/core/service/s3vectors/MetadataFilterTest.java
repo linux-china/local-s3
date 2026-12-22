@@ -73,6 +73,29 @@ class MetadataFilterTest {
         assertEquals(4, result.size());
     }
 
+    /**
+     * An integer beyond the range of a double, in the filter or in the metadata of a vector, is compared like an
+     * infinity rather than failing the query.
+     */
+    @Test
+    void comparesIntegersBeyondTheRangeOfADouble() {
+        String huge = "9".repeat(400);
+        VectorObjectMetadata stored = new VectorObjectMetadata("huge", 3, 5L, objectMapper.readTree("{\"year\":" + huge + "}"));
+        List<VectorObjectMetadata> vectors = List.of(testVectors.getFirst(), stored);
+
+        assertEquals(List.of("huge"), keys(vectors, "{\"year\":{\"$gt\":2020}}"));
+        assertEquals(List.of("vector1"), keys(vectors, "{\"year\":2020}"));
+        assertEquals(List.of("huge"), keys(vectors, "{\"year\":{\"$ne\":2020}}"));
+        assertEquals(List.of("huge"), keys(vectors, "{\"year\":{\"$in\":[" + huge + "]}}"));
+        assertEquals(List.of("vector1"), keys(vectors, "{\"year\":{\"$lt\":" + huge + "}}"));
+        assertEquals(List.of("vector1", "huge"), keys(vectors, "{\"year\":{\"$gt\":-" + huge + "}}"));
+    }
+
+    private List<String> keys(List<VectorObjectMetadata> vectors, String filter) {
+        return MetadataFilter.applyFilter(vectors, MetadataFilterExpression.fromJson(objectMapper.readTree(filter)))
+            .stream().map(VectorObjectMetadata::getVectorId).toList();
+    }
+
     @Test
     void testSimpleEquality() throws Exception {
         // Test implicit $eq (documentary)

@@ -12,6 +12,7 @@ import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -312,6 +313,10 @@ public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
     }
     // The request is in flight until its response is written, or fails to be written.
     future.addListener(written -> {
+      if (written.cause() instanceof EncoderException) {
+        // A failure of LocalS3, unlike a connection that the client closed, which is all that the client sees of it.
+        log.error("Failed to encode the response to {} {}.", request.getMethod(), request.getUri(), written.cause());
+      }
       end.run();
       record(request, operation, status, requestId, startNanos);
     });

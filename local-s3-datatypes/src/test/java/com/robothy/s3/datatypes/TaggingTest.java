@@ -72,4 +72,23 @@ class TaggingTest {
     assertArrayEquals(new String[]{"K2", "V2"}, parsedTags[1]);
   }
 
+  /**
+   * An empty {@code TagSet} removes the tags, so it is told from a document without one.
+   */
+  @Test
+  void anEmptyTagSetHasNoTagsAndAMissingOneIsNull() {
+    XmlMapper xmlMapper = new XmlMapper();
+    for (String xml : List.of("<Tagging><TagSet/></Tagging>", "<Tagging><TagSet></TagSet></Tagging>")) {
+      Tagging empty = xmlMapper.readValue(xml, Tagging.class);
+      assertEquals(1, empty.getTagSets().size(), xml);
+      assertEquals(0, empty.toArrays().length, xml);
+      assertEquals(List.of(Map.of()), List.copyOf(empty.toCollection()), xml);
+    }
+
+    Tagging missing = xmlMapper.readValue("<Tagging></Tagging>", Tagging.class);
+    assertTrue(missing == null || missing.getTagSets() == null);
+    assertEquals(0, new Tagging().toArrays().length);
+    assertTrue(new Tagging().toCollection().isEmpty());
+  }
+
 }

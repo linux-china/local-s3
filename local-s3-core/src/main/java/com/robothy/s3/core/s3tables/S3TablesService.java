@@ -157,6 +157,8 @@ public final class S3TablesService {
     Map<String, String> configuration = new LinkedHashMap<>();
     put(configuration, TableBucketRecord.ENCRYPTION, request.get("encryptionConfiguration"));
     put(configuration, TableBucketRecord.STORAGE_CLASS, request.get("storageClassConfiguration"));
+    // Read before anything is stored, so that tags that can't be read leave no table bucket behind.
+    Map<String, String> tags = IcebergJson.toStringMap(request.get("tags"));
 
     if (store.getBucket(name) != null) {
       throw S3TablesException.conflict("A table bucket named '" + name + "' already exists.");
@@ -174,7 +176,6 @@ public final class S3TablesService {
     // have opened the catalog of it.
     catalogs.computeIfPresent(name, (n, opened) ->
         Objects.equals(opened.tableBucketId(), record.tableBucketId()) ? opened : null);
-    Map<String, String> tags = IcebergJson.toStringMap(request.get("tags"));
     if (!tags.isEmpty()) {
       store.putTags(bucketArn(name), tags);
     }
@@ -438,6 +439,8 @@ public final class S3TablesService {
     String name = requireName(request, "name");
     requireTableName("table", name);
     requireIcebergFormat(request.path("format").asString(FORMAT_ICEBERG));
+    // Read before anything is stored, like the tags of a table bucket.
+    Map<String, String> tags = IcebergJson.toStringMap(request.get("tags"));
     if (tableOf(bucket, namespace, name) != null) {
       throw S3TablesException.conflict("A table named '" + name + "' already exists in the namespace '"
           + namespace + "'.");
@@ -454,7 +457,6 @@ public final class S3TablesService {
     TableAttributes attributes = TableAttributes.created(UUID.randomUUID().toString(), namespace, name, accountId,
         location, metadataLocation, configuration);
     store.putTable(bucket.name(), attributes);
-    Map<String, String> tags = IcebergJson.toStringMap(request.get("tags"));
     if (!tags.isEmpty()) {
       store.putTags(tableArn(bucket.name(), attributes.tableId()), tags);
     }

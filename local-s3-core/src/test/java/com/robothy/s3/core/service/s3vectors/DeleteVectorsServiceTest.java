@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.robothy.s3.core.exception.vectors.LocalS3VectorErrorType;
 import com.robothy.s3.core.exception.vectors.LocalS3VectorException;
 import com.robothy.s3.core.model.internal.s3vectors.LocalS3VectorsMetadata;
 import com.robothy.s3.core.model.internal.s3vectors.VectorBucketMetadata;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +50,24 @@ class DeleteVectorsServiceTest {
     assertNull(response.errorVectorKeys());
 
     verify(service.mockVectorStorage).deleteVectorData(1L);
+  }
+
+  @Test
+  void deleteVectors_withNullKey_isRejectedBeforeAVectorIsDeleted() {
+    TestDeleteVectorsService service = new TestDeleteVectorsService();
+    VectorBucketMetadata bucketMetadata = new VectorBucketMetadata();
+    bucketMetadata.setVectorBucketName("bucket");
+    VectorIndexMetadata indexMetadata = new VectorIndexMetadata();
+    indexMetadata.setIndexName("index");
+    indexMetadata.addVectorObject(createVectorMetadata("vector1", 1L));
+    bucketMetadata.putIndexMetadata("index", indexMetadata);
+    service.bucketMap.put("bucket", bucketMetadata);
+
+    LocalS3VectorException rejected = assertThrows(LocalS3VectorException.class,
+        () -> service.deleteVectors("bucket", "index", Arrays.asList("vector1", null)));
+    assertEquals(LocalS3VectorErrorType.VALIDATION, rejected.getErrorType());
+    assertNotNull(indexMetadata.getVectorObject("vector1"));
+    verify(service.mockVectorStorage, never()).deleteVectorData(anyLong());
   }
 
   @Test

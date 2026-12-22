@@ -34,7 +34,8 @@ class ObjectTaggingController {
     String versionId = request.parameter("versionId").orElse(null);
     Tagging tagging;
     try (InputStream in = RequestUtils.getBody(request).getDecodedBody()) {
-      tagging = xmlMapper.readValue(RequestUtils.readConfigurationBody(in), Tagging.class);
+      tagging = RequestAssertions.assertTagSetProvided(
+          xmlMapper.readValue(RequestUtils.readConfigurationBody(in), Tagging.class));
     }
     String returnedVersionId = objectTaggingService.putObjectTagging(bucketName, key, versionId, tagging.toArrays());
 

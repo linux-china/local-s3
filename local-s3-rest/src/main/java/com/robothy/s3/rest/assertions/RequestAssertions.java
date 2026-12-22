@@ -6,6 +6,7 @@ import com.robothy.s3.core.exception.LocalS3RequestException;
 import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.s3.core.assertions.UploadAssertions;
 import com.robothy.s3.core.exception.LocalS3InvalidArgumentException;
+import com.robothy.s3.datatypes.Tagging;
 import com.robothy.s3.rest.constants.AmzHeaderNames;
 import java.util.List;
 import java.util.Locale;
@@ -190,6 +191,20 @@ public class RequestAssertions {
           "Invalid user-defined object metadata key: " + userMetaHeaderName + ".");
     }
     return userMetaHeaderName.substring(AmzHeaderNames.X_AMZ_META_PREFIX.length()).toLowerCase(Locale.ROOT);
+  }
+
+  /**
+   * Assert that a {@code Tagging} document has a {@code TagSet}. An empty one removes the tags, so a document of another
+   * kind, which is read as a {@code Tagging} without any, must not be taken for it.
+   *
+   * @param tagging the document; {@code null} for an empty root element.
+   * @return the document.
+   */
+  public static Tagging assertTagSetProvided(Tagging tagging) {
+    if (tagging == null || tagging.getTagSets() == null) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
+    return tagging;
   }
 
   /**

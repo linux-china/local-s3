@@ -17,6 +17,17 @@ public interface DeleteObjectsService extends DeleteObjectService {
   int MAX_OBJECTS = 1000;
 
   /**
+   * Whether a request names objects that DeleteObjects can delete: from 1 to {@link #MAX_OBJECTS}, each by its key.
+   *
+   * @param objects the objects of the request; {@code null} for none.
+   * @return {@code false} if the request is rejected as a whole.
+   */
+  static boolean isWellFormed(List<ObjectIdentifier> objects) {
+    return objects != null && !objects.isEmpty() && objects.size() <= MAX_OBJECTS
+        && objects.stream().allMatch(id -> id != null && id.getKey() != null && !id.getKey().isEmpty());
+  }
+
+  /**
    * See {@code docs/semantics.md#request-validation}.
    */
   default List<Object> deleteObjects(String bucketName, DeleteObjectsRequest request) {
@@ -26,7 +37,7 @@ public interface DeleteObjectsService extends DeleteObjectService {
   default List<Object> deleteObjects(String bucketName, DeleteObjectsRequest request,
                                      boolean bypassGovernanceRetention) {
     List<ObjectIdentifier> objects = request.getObjects();
-    if (objects == null || objects.isEmpty() || objects.size() > MAX_OBJECTS) {
+    if (!isWellFormed(objects)) {
       throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
     }
     // The objects that deleteObject deletes are deleted by DeleteObjects.

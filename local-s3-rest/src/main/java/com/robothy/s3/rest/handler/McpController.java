@@ -22,6 +22,7 @@ import com.robothy.s3.rest.constants.LocalS3Constants;
 import com.robothy.s3.rest.netty.RequestBodies;
 import com.robothy.s3.rest.service.BucketNameValidator;
 import com.robothy.s3.rest.service.ServiceFactory;
+import com.robothy.s3.rest.utils.HeaderValues;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
@@ -489,6 +490,8 @@ class McpController implements RouterHttpRequestHandler {
     if (contentType == null) {
       contentType = WebsiteContentTypes.of(key)
           .orElse("base64".equals(encoding) ? "application/octet-stream" : "text/plain; charset=utf-8");
+    } else if (HeaderValues.hasControlCharacter(contentType)) {
+      throw new IllegalArgumentException("content_type must not have a control character, e.g. a line break.");
     }
 
     PutObjectAns stored = objectService.putObject(bucket, key, PutObjectOptions.builder()
@@ -929,13 +932,13 @@ class McpController implements RouterHttpRequestHandler {
     if (value == null || value.isNull()) {
       return defaultValue;
     }
-    if (value.isIntegralNumber()) {
+    if (value.isIntegralNumber() && value.canConvertToLong()) {
       return value.asLong();
     }
     try {
-      return Long.parseLong(value.asString().trim());
+      return Long.parseLong(value.asString("").trim());
     } catch (NumberFormatException _) {
-      throw new IllegalArgumentException(name + " must be a whole number, not " + value + ".");
+      throw new IllegalArgumentException(name + " must be a whole number of at most 64 bits, not " + value + ".");
     }
   }
 

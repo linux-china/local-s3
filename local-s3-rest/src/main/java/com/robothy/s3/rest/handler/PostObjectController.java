@@ -19,6 +19,7 @@ import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.netty.ConnectionSchemes;
 import com.robothy.s3.rest.service.ServiceFactory;
 import com.robothy.s3.rest.utils.CustomerEncryptionHeaders;
+import com.robothy.s3.rest.utils.HeaderValues;
 import com.robothy.s3.rest.utils.MultipartFormData;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.utils.ServerSideEncryptionHeaders;
@@ -39,6 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.dataformat.xml.XmlMapper;
 
@@ -51,6 +53,9 @@ class PostObjectController implements RouterHttpRequestHandler {
   static final String OPERATION = "PostObject";
 
   private static final String FILENAME_VARIABLE = "${filename}";
+
+  // A token (RFC 9110, section 5.6.2).
+  private static final Pattern HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
   private final ObjectService objectService;
 
@@ -112,11 +117,12 @@ class PostObjectController implements RouterHttpRequestHandler {
             "Bucket POST must contain a field named 'key'.  If it is specified, please check the order of the "
                 + "fields."));
 
-    Function<String, String> values = name -> form.field(name).orElse(null);
+    Function<String, String> values =
+        name -> HeaderValues.requireNoControlCharacter(name, form.field(name).orElse(null));
     CustomerEncryption customerEncryption = CustomerEncryptionHeaders.fromValues(values);
     PutObjectOptions options = PutObjectOptions.builder()
         .operation(OPERATION)
-        .contentType(form.field("Content-Type").orElse(null))
+        .contentType(values.apply("Content-Type"))
         .systemMetadata(SystemMetadataHeaders.fromValues(values))
         .size(file.readableBytes())
         .content(new ByteBufInputStream(file.duplicate()))
@@ -159,7 +165,7 @@ class PostObjectController implements RouterHttpRequestHandler {
       return null;
     }
     try {
-      return xmlMapper.readValue(tagging.get(), Tagging.class).toArrays();
+      return RequestAssertions.assertTagSetProvided(xmlMapper.readValue(tagging.get(), Tagging.class)).toArrays();
     } catch (JacksonException _) {
       throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
     }
@@ -170,7 +176,12 @@ class PostObjectController implements RouterHttpRequestHandler {
     form.fields().forEach(field -> {
       String name = field.name().toLowerCase(Locale.ROOT);
       if (name.startsWith(AmzHeaderNames.X_AMZ_META_PREFIX)) {
-        userMetadata.put(RequestAssertions.assertUserMetadataHeaderIsValid(name), field.value());
+        String metadataName = RequestAssertions.assertUserMetadataHeaderIsValid(name);
+        if (!HEADER_NAME.matcher(name).matches()) {
+          throw new LocalS3InvalidArgumentException(AmzHeaderNames.X_AMZ_META_PREFIX, null,
+              "The name of a field of user-defined metadata has a character that the name of a header can't have.");
+        }
+        userMetadata.put(metadataName, HeaderValues.requireNoControlCharacter(name, field.value()));
       }
     });
     return userMetadata;
