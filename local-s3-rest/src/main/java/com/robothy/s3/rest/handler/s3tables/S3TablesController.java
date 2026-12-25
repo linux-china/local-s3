@@ -328,8 +328,8 @@ public final class S3TablesController implements RouterHttpRequestHandler {
    *
    * @param method the HTTP method.
    * @param path the segments of the path, each one decoded.
-   * @return the name of the operation, without the {@value #OPERATION_PREFIX} prefix; {@code null} if no route
-   *     matches, which the dispatch answers with a 404.
+   * @return the name of the operation, without the {@value #OPERATION_PREFIX} prefix; empty if no route matches,
+   *     which the dispatch answers with a 404.
    */
   private static String operationOf(HttpMethod method, List<String> path) {
     boolean get = HttpMethod.GET.equals(method);

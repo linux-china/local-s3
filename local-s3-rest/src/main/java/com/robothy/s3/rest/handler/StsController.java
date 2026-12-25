@@ -28,7 +28,8 @@ import java.util.regex.Pattern;
  *
  * <p>An STS request is a form-urlencoded {@code POST /}, which no S3 request is (a browser upload posts
  * {@code multipart/form-data}), so {@linkplain #isStsRequest} tells it apart before a bucket is parsed. LocalS3 has no
- * IAM: roles and session policies are validated like STS validates them, but limit nothing.
+ * IAM: a role is validated like STS validates it, but limits nothing. The session policy of an {@code AssumeRole} does
+ * limit its credentials, see {@linkplain SessionPolicyAuthorizer}.
  */
 final class StsController implements RouterHttpRequestHandler {
 

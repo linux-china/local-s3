@@ -123,8 +123,9 @@ public class UploadAssertions {
       throw InvalidPartException.notUploaded(partNumber);
     }
 
-    // A caller of the Java API may leave the entity tag out, while a request of the S3 API always carries one;
-    // a part without an entity tag of its own, which no upload stores today, can't be checked.
+    // Either entity tag may be missing: a request may leave its own out, unlike with Amazon S3, see
+    // docs/semantics.md#completing-multipart-uploads, and a part without one, which no upload stores today, can't be
+    // checked.
     String etag = completePart.getEtag();
     if (etag != null && part.getEtag() != null
         && !PreconditionAssertions.normalizeEtag(etag).equals(PreconditionAssertions.normalizeEtag(part.getEtag()))) {
