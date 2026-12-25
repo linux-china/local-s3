@@ -5,12 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.robothy.netty.http.RouterHttpRequest;
+import com.robothy.netty.router.Router;
 import com.robothy.s3.core.exception.S3ErrorCode;
 import com.robothy.s3.core.exception.TotalSizeExceedException;
 import com.robothy.s3.core.storage.HeapContent;
@@ -21,6 +28,8 @@ import com.robothy.s3.rest.model.request.DecodedAmzRequestBody;
 import com.robothy.s3.rest.utils.RequestUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.buffer.UnpooledByteBufAllocator;
+import io.netty.buffer.UnpooledHeapByteBuf;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.DefaultHttpRequest;
@@ -39,9 +48,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.dataformat.xml.XmlMapper;
 
 /**
@@ -187,6 +199,123 @@ class HeapRequestBodyTest {
 
     channel.close();
     assertDoesNotThrow(() -> storage.put(new byte[BUDGET]));
+  }
+
+  /**
+   * An {@code Error}, e.g. of a full heap, is answered, rather than leaving the client to wait for a response, and the
+   * space that the body reserved is given back. These tests don't throw an {@code OutOfMemoryError} itself: JUnit ends
+   * the whole run at one that isn't caught.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anErrorWhileTheBodyIsReceivedIsAnsweredAndGivesItsSpaceBack(boolean whileWriting) {
+    EmbeddedChannel failing = pipeline(new RequestHeadVerifier() {
+      @Override
+      public Outcome verifyHead(RouterHttpRequest head) {
+        return null;
+      }
+
+      @Override
+      public ChunkSignatures chunkSignatures(RouterHttpRequest head, Object state) {
+        return RequestBodyFileTest.failingSignatures(new Error("Java heap space"), whileWriting);
+      }
+    }, mock(Router.class));
+    byte[] encoded = awsChunked(randomBytes(BUDGET));
+    failing.writeInbound(awsChunkedRequest(encoded.length, BUDGET), last(encoded, 0, encoded.length));
+
+    assertAnsweredWithInternalErrorAndClosed(failing);
+    assertDoesNotThrow(() -> storage.put(new byte[BUDGET]), "Nothing stays reserved.");
+  }
+
+  /**
+   * The event loop, which a complete body is handed over on, only logs what a task throws, so an {@code Error} there has
+   * to reach the pipeline to be answered.
+   */
+  @Test
+  void anErrorWhileTheCompleteBodyIsHandedOnIsAnsweredAndGivesItsSpaceBack() {
+    EmbeddedChannel failing = pipeline(new RequestHeadVerifier() {
+      @Override
+      public Outcome verifyHead(RouterHttpRequest head) {
+        return new Accepted("state");
+      }
+
+      @Override
+      public Object requestReceived(RouterHttpRequest head, RouterHttpRequest request, Object state) {
+        throw new Error("Java heap space");
+      }
+    }, mock(Router.class));
+    byte[] content = randomBytes(BUDGET);
+    failing.writeInbound(request(HttpMethod.PUT, content.length), last(content, 0, content.length));
+
+    assertAnsweredWithInternalErrorAndClosed(failing);
+    assertDoesNotThrow(() -> storage.put(new byte[BUDGET]), "Nothing stays reserved.");
+  }
+
+  /**
+   * The requests that a client pipelined after a large body are decoded once that is complete, on the event loop too.
+   */
+  @Test
+  void anErrorOfARequestPipelinedAfterALargeBodyIsAnswered() {
+    AtomicInteger heads = new AtomicInteger();
+    Router router = mock(Router.class);
+    when(router.match(any())).thenReturn((request, response) -> response.write("ok"));
+    EmbeddedChannel failing = pipeline(head -> {
+      if (heads.incrementAndGet() == 2) {
+        throw new Error("Java heap space");
+      }
+      return null;
+    }, router);
+    byte[] content = randomBytes(100);
+    failing.writeInbound(request(HttpMethod.PUT, content.length), last(content, 0, content.length),
+        request(HttpMethod.PUT, content.length), last(content, 0, content.length));
+
+    FullHttpResponse first = failing.readOutbound();
+    assertEquals(HttpResponseStatus.OK, first.status());
+    first.release();
+    assertAnsweredWithInternalErrorAndClosed(failing);
+  }
+
+  /**
+   * A chunk that is lost to an {@code Error} fails the request: the rest of a small body must not be handed on, and be
+   * stored, as if it were all of it.
+   */
+  @Test
+  void aBodyThatMissesAChunkAfterAnErrorIsNeverHandedOn() {
+    Router router = mock(Router.class);
+    EmbeddedChannel failing = pipeline(RequestHeadVerifier.ACCEPT_ALL, router);
+    ByteBuf lost = new UnpooledHeapByteBuf(UnpooledByteBufAllocator.DEFAULT, 5, 5) {
+      @Override
+      public ByteBuf retain() {
+        throw new Error("Java heap space");
+      }
+    }.writeZero(5);
+    failing.writeInbound(request(HttpMethod.PUT, 10), new DefaultHttpContent(lost), last(new byte[5], 0, 5));
+
+    assertAnsweredWithInternalErrorAndClosed(failing);
+    verify(router, never()).match(any());
+  }
+
+  /**
+   * The pipeline of a connection from the decoder of the requests on, with the storage of the test.
+   */
+  private EmbeddedChannel pipeline(RequestHeadVerifier verifier, Router router) {
+    return new EmbeddedChannel(new LocalS3HttpRequestDecoder(BUDGET * 10, FILE_THRESHOLD, new XmlMapper(), verifier,
+        null, Runnable::run, storage::newHeapContentWriter), new LocalS3HttpResponseEncoder(),
+        new LocalS3HttpMessageHandler(router));
+  }
+
+  private static void assertAnsweredWithInternalErrorAndClosed(EmbeddedChannel channel) {
+    FullHttpResponse response = channel.readOutbound();
+    assertNotNull(response, "The request is answered.");
+    try {
+      assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR, response.status());
+      String body = response.content().toString(StandardCharsets.UTF_8);
+      assertTrue(body.contains("<Code>InternalError</Code>"), body);
+    } finally {
+      response.release();
+    }
+    assertNull(channel.readOutbound(), "The request is answered once.");
+    assertFalse(channel.isOpen());
   }
 
   /**

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
@@ -149,6 +150,33 @@ class LocalFileSystemStorageTest {
     // The failure reaches the caller as an UncheckedIOException that carries the IOException of the write.
     UncheckedIOException thrown = assertThrows(UncheckedIOException.class, () -> storage.put(id, broken));
     assertEquals("Connection reset.", thrown.getCause().getMessage());
+
+    assertArrayEquals("Hello".getBytes(), storage.getBytes(id));
+    assertEquals(List.of(objectPath(storage, id)), listFiles());
+  }
+
+  /**
+   * An {@code Error}, e.g. of a full heap, leaves nothing behind either: a temporary file is only swept once a service
+   * opens the directory again.
+   */
+  @Test
+  void anErrorOfAWriteLeavesNoTempFile() throws IOException {
+    Storage storage = Storage.createPersistent(directory);
+    Long id = storage.put("Hello".getBytes());
+    OutOfMemoryError error = new OutOfMemoryError("Java heap space");
+    InputStream failing = new InputStream() {
+      private int count;
+
+      @Override
+      public int read() {
+        if (count++ >= 3) {
+          throw error;
+        }
+        return 'x';
+      }
+    };
+
+    assertSame(error, assertThrows(OutOfMemoryError.class, () -> storage.put(id, failing)));
 
     assertArrayEquals("Hello".getBytes(), storage.getBytes(id));
     assertEquals(List.of(objectPath(storage, id)), listFiles());

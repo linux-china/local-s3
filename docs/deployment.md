@@ -848,3 +848,7 @@ trace** as `text/plain; charset=utf-8`. That helps local debugging but exposes t
 names and paths, to whoever reaches the port, so don't expose LocalS3 to an untrusted network. The other errors of the
 router, a request without a route (`404`) and a failure outside of a handler (`500`), are plain text as well, so the
 request path or exception message they echo is never rendered as HTML.
+
+An `Error` thrown while the body of a request is still received, e.g. since the heap is full, is answered with the S3
+XML error `500 InternalError` instead, whatever the API, like a full disk. The connection is closed, and the temporary
+file of the body, or the space it reserved in the heap, is given back.

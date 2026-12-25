@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.robothy.s3.core.util.Checksums;
@@ -29,6 +30,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RequestBodyFileTest {
 
@@ -196,6 +199,76 @@ class RequestBodyFileTest {
     assertInstanceOf(RejectedExecutionException.class, listener.failure.getCause());
     assertEquals(0, data.refCnt());
     assertEquals(0, countFiles());
+  }
+
+  /**
+   * An executor that can't start a thread never runs the operations, so the body fails on the caller.
+   */
+  @Test
+  void failsTheBodyWhenTheExecutorCannotStartAThread() throws IOException {
+    Error error = new Error("unable to create native thread");
+    RequestBodyFile file = bodyFile(task -> {
+      throw error;
+    }, directory);
+    ByteBuf data = Unpooled.copiedBuffer(randomBytes(10));
+
+    file.write(data);
+
+    assertSame(error, listener.failure);
+    assertEquals(0, data.refCnt());
+    assertEquals(0, countFiles());
+  }
+
+  /**
+   * An {@code Error}, e.g. of a full heap, fails the body like any other failure, whether it is thrown while the body is
+   * written or while it is completed: a connection that isn't told would wait for the body forever. The tests don't throw an
+   * {@code OutOfMemoryError} itself: JUnit ends the whole run at one that isn't caught.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void failsTheBodyOnAnError(boolean whileWriting) throws IOException {
+    Error error = new Error("Java heap space");
+    RequestBodyFile file = new RequestBodyFile(executor, ImmediateEventExecutor.INSTANCE, directory, listener,
+        new AwsChunkedBodyDecoder(failingSignatures(error, whileWriting), 5));
+    ByteBuf data = Unpooled.copiedBuffer("5\r\nHello\r\n0\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    file.write(data);
+    executor.runAll();
+    if (!whileWriting) {
+      assertNull(listener.failure);
+      assertEquals(1, countFiles());
+      file.complete();
+      executor.runAll();
+    }
+
+    assertSame(error, listener.failure);
+    assertNull(listener.body);
+    assertEquals(0, data.refCnt());
+    assertEquals(0, countFiles());
+    ByteBuf late = Unpooled.buffer(1).writeZero(1);
+    file.write(late);
+    assertEquals(0, late.refCnt(), "The file accepts nothing anymore.");
+  }
+
+  /**
+   * Chunk signatures that fail with an error, as a write or the completion of a body does when the heap is full.
+   *
+   * @param whileWriting whether a chunk fails, i.e. a write of the body, rather than the trailer, i.e. its completion.
+   */
+  static ChunkSignatures failingSignatures(Error error, boolean whileWriting) {
+    return new ChunkSignatures() {
+      @Override
+      public boolean verifyChunk(String signature, byte[] sha256) {
+        if (whileWriting) {
+          throw error;
+        }
+        return true;
+      }
+
+      @Override
+      public boolean verifyTrailer(List<String> lines) {
+        throw error;
+      }
+    };
   }
 
   /**

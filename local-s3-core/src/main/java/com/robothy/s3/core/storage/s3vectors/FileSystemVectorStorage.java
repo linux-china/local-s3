@@ -429,7 +429,7 @@ class FileSystemVectorStorage implements VectorStorage {
         writeFully(channel, header, 0);
       }
       PathUtils.moveAtomically(temp, column.file);
-    } catch (IOException | RuntimeException e) {
+    } catch (IOException | RuntimeException | Error e) {
       try {
         Files.deleteIfExists(temp);
       } catch (IOException suppressed) {

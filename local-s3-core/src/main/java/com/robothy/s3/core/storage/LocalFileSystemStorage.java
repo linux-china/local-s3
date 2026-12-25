@@ -103,7 +103,7 @@ class LocalFileSystemStorage implements Storage {
     } catch (IOException e) {
       deleteQuietly(temp, e);
       throw new UncheckedIOException("Failed to store object " + id + ".", e);
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | Error e) {
       deleteQuietly(temp, e);
       throw e;
     }

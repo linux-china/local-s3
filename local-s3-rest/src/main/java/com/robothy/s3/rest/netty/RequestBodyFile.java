@@ -314,12 +314,37 @@ final class RequestBodyFile {
         rejection = e;
       }
       run();
+    } catch (Error e) {
+      // E.g. no thread could be started, so nothing else gives the body up.
+      fail(e);
     }
   }
 
   private enum Step { WRITE, YIELD, FINISH, GIVE_UP }
 
+  /**
+   * Run the queued operations on the file. Whatever they fail with fails the body, also an {@code Error}, e.g. of a full
+   * heap: nothing else tells the connection, which would wait for the body, and keep the space reserved for it, forever.
+   */
   private void run() {
+    Throwable failure;
+    try {
+      if (!runOperations()) {
+        return;
+      }
+      failure = rejection();
+    } catch (IOException | RuntimeException | Error e) {
+      failure = e;
+    }
+    fail(failure);
+  }
+
+  /**
+   * Run the queued operations on the file, until none is left, or the file is complete.
+   *
+   * @return whether the body is to be given up, since it was discarded or the executor was shut down.
+   */
+  private boolean runOperations() throws IOException {
     long bytesThisRun = 0;
     while (true) {
       Step step;
@@ -329,7 +354,7 @@ final class RequestBodyFile {
         if (done) {
           releaseQueue();
           running = false;
-          return;
+          return false;
         }
         if (discarded || rejection != null) {
           step = Step.GIVE_UP;
@@ -344,24 +369,23 @@ final class RequestBodyFile {
           step = Step.FINISH;
         } else {
           running = false;
-          return;
+          return false;
         }
       }
 
       switch (step) {
         case GIVE_UP -> {
-          fail(rejection());
-          return;
+          return true;
         }
         case FINISH -> {
           finish();
-          return;
+          return false;
         }
         case YIELD -> {
           try {
             // Still running: the next run goes on.
             executor.execute(this::run);
-            return;
+            return false;
           } catch (RejectedExecutionException e) {
             synchronized (this) {
               rejection = e;
@@ -371,9 +395,6 @@ final class RequestBodyFile {
         default -> {
           try {
             writeBatch(batch, batchBytes);
-          } catch (IOException | RuntimeException e) {
-            fail(e);
-            return;
           } finally {
             for (ByteBuf data : batch) {
               data.release();
@@ -475,44 +496,10 @@ final class RequestBodyFile {
     writtenBytes += batchBytes;
   }
 
-  /**
-   * Map the complete file as the body, or hand it on unmapped if it is too large to be mapped. The body owns the file
-   * from then on.
-   */
-  private void finish() {
-    ByteBuf body;
-    try {
-      Map<String, String> trailer = decoder == null ? null : decoder.finish();
-      ContentDigests contentDigests = digests == null ? null : digests.finish();
-      if (heapWriter != null) {
-        HeapBodyByteBuf heapBody = new HeapBodyByteBuf(heapWriter.finish(), trailer, contentDigests);
-        synchronized (this) {
-          done = true;
-          running = false;
-        }
-        notifyListener(() -> listener.completed(heapBody), heapBody::release);
-        return;
-      }
-      open();
-      if (writtenBytes > maxMappedBytes) {
-        FileBodyByteBuf fileBody = new FileBodyByteBuf(file, writtenBytes);
-        fileBody.awsChunkedTrailer(trailer);
-        fileBody.contentDigests(contentDigests);
-        body = fileBody;
-      } else {
-        MappedFileByteBuf mapped = MappedFileByteBuf.map(channel, file, writtenBytes);
-        mapped.awsChunkedTrailer(trailer);
-        mapped.contentDigests(contentDigests);
-        body = mapped;
-      }
-      // The mapping outlives the channel.
-      channel.close();
-      channel = null;
-      file = null;
-    } catch (IOException | RuntimeException e) {
-      fail(e);
-      return;
-    }
+  private void finish() throws IOException {
+    Map<String, String> trailer = decoder == null ? null : decoder.finish();
+    ContentDigests contentDigests = digests == null ? null : digests.finish();
+    ByteBuf body = heapWriter == null ? fileBody(trailer, contentDigests) : heapBody(trailer, contentDigests);
     synchronized (this) {
       done = true;
       running = false;
@@ -520,20 +507,59 @@ final class RequestBodyFile {
     notifyListener(() -> listener.completed(body), body::release);
   }
 
+  private ByteBuf heapBody(Map<String, String> trailer, ContentDigests contentDigests) {
+    HeapContent content = heapWriter.finish();
+    try {
+      return new HeapBodyByteBuf(content, trailer, contentDigests);
+    } catch (RuntimeException | Error e) {
+      // The writer gives nothing back anymore once it is finished.
+      content.release();
+      throw e;
+    }
+  }
+
+  /**
+   * Map the complete file as the body, or hand it on unmapped if it is too large to be mapped. The body owns the file
+   * from then on.
+   */
+  private ByteBuf fileBody(Map<String, String> trailer, ContentDigests contentDigests) throws IOException {
+    open();
+    ByteBuf body;
+    if (writtenBytes > maxMappedBytes) {
+      FileBodyByteBuf fileBody = new FileBodyByteBuf(file, writtenBytes);
+      fileBody.awsChunkedTrailer(trailer);
+      fileBody.contentDigests(contentDigests);
+      body = fileBody;
+    } else {
+      MappedFileByteBuf mapped = MappedFileByteBuf.map(channel, file, writtenBytes);
+      mapped.awsChunkedTrailer(trailer);
+      mapped.contentDigests(contentDigests);
+      body = mapped;
+    }
+    // The mapping outlives the channel.
+    channel.close();
+    channel = null;
+    file = null;
+    return body;
+  }
+
   /**
    * Delete the file, and report the failure unless the body was discarded.
    *
    * @param cause the failure; {@code null} if the body was discarded.
    */
-  private void fail(Exception cause) {
-    closeAndDelete();
-    synchronized (this) {
-      done = true;
-      releaseQueue();
-      running = false;
-    }
-    if (cause != null) {
-      notifyListener(() -> listener.failed(cause), () -> { });
+  private void fail(Throwable cause) {
+    try {
+      closeAndDelete();
+    } finally {
+      synchronized (this) {
+        done = true;
+        releaseQueue();
+        running = false;
+      }
+      if (cause != null) {
+        notifyListener(() -> listener.failed(cause), () -> { });
+      }
     }
   }
 

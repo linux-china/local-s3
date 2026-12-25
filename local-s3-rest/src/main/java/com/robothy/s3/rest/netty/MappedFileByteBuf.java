@@ -50,7 +50,7 @@ final class MappedFileByteBuf extends UnpooledDirectByteBuf {
     try {
       return new MappedFileByteBuf(channel.map(FileChannel.MapMode.READ_WRITE, 0, size, arena).asByteBuffer(), arena,
           file);
-    } catch (IOException | RuntimeException e) {
+    } catch (IOException | RuntimeException | Error e) {
       arena.close();
       throw e;
     }

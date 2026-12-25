@@ -175,17 +175,19 @@ public final class HeapContent {
       if (done) {
         throw new IllegalStateException("The heap content is finished or discarded.");
       }
-      done = true;
       if (current != null && position < current.length) {
         // Fewer bytes than expected; the chunks of a content hold exactly its bytes. A chunk is only allocated for a
         // byte to write, so the last one isn't empty.
         chunks.set(chunks.size() - 1, Arrays.copyOf(current, position));
       }
+      HeapContent content = new HeapContent(owner, chunks.toArray(byte[][]::new), written);
+      // Only once nothing is allocated anymore: a writer that fails to finish, e.g. as the heap is full, can still be
+      // discarded, which gives its reserved space back.
+      done = true;
       owner.release(reserved - written);
-      byte[][] content = chunks.toArray(byte[][]::new);
       chunks.clear();
       current = null;
-      return new HeapContent(owner, content, written);
+      return content;
     }
 
     /**

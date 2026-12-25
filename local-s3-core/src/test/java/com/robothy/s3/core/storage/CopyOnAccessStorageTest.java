@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -12,6 +13,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class CopyOnAccessStorageTest {
@@ -121,6 +123,36 @@ class CopyOnAccessStorageTest {
     }
     assertEquals(1, budget.reservations.get());
     assertEquals(1024, budget.used.get());
+  }
+
+  /**
+   * A copy that fails gives its bytes back, also with an {@code Error}, e.g. of a full heap, which a copy is likely to
+   * run into: the budget is shared, so bytes that stay reserved are missing for every service of the initial data.
+   */
+  @Test
+  void aCopyThatFailsReleasesTheBudget() {
+    Storage objects = Storage.createInMemory();
+    Long id = objects.put("Hello".getBytes());
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Storage base = (Storage) Proxy.newProxyInstance(Storage.class.getClassLoader(), new Class<?>[] {Storage.class},
+        (proxy, method, args) -> {
+          if ("getInputStream".equals(method.getName()) && failure.get() != null) {
+            throw failure.get();
+          }
+          return method.invoke(objects, args);
+        });
+    RecordingBudget budget = new RecordingBudget(5);
+    CopyOnAccessStorage storage = Storage.createCopyOnAccess(base, budget);
+
+    for (Throwable thrown : List.of(new IllegalStateException("closed"), new OutOfMemoryError("Java heap space"))) {
+      failure.set(thrown);
+      assertSame(thrown, assertThrows(Throwable.class, () -> storage.getBytes(id)));
+      assertEquals(0, budget.used.get(), thrown.toString());
+    }
+
+    failure.set(null);
+    assertArrayEquals("Hello".getBytes(), storage.getBytes(id));
+    assertEquals(5, storage.copiedBytes(), "The object is copied once it can be.");
   }
 
   private static final class RecordingBudget implements CopyBudget {

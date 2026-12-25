@@ -218,7 +218,7 @@ public final class CopyOnAccessStorage implements Storage {
       } catch (IOException e) {
         budget.release(bytes);
         throw new UncheckedIOException("Failed to copy object " + id + ".", e);
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | Error e) {
         budget.release(bytes);
         throw e;
       }

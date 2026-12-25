@@ -546,6 +546,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + **`resources/read` of the MCP server no longer cuts off a large object silently.** It returned the first 4 MiB, and
   an agent couldn't tell that the rest was missing. It answers an error now, with the size of the object, that names
   the tool `read_object`, which reads it in parts; see [MCP server](docs/deployment.md#mcp-server).
++ **A request whose body can't be received for an `Error`, e.g. an `OutOfMemoryError`, is answered** `500 InternalError`,
+  and its temporary file, or the space it reserved in the heap, is given back. The connection used to hang until the
+  client gave up, and the space of an `IN_MEMORY` service stayed taken until a restart. A small body that lost a part to
+  such an error could even be stored without it. Copying the initial data into the heap and writing a content file clean
+  up after an `Error` as well; see [error responses](docs/deployment.md#error-responses).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a

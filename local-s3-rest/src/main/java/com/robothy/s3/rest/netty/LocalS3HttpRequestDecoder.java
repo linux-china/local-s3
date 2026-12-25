@@ -393,7 +393,8 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
           }
         }
       }
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | Error e) {
+      // Also after an Error: the rest of the body must not be taken for all of it.
       releaseBody(ctx);
       throw e;
     }
@@ -414,7 +415,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       headState = null;
       try {
         verification = headVerifier.requestReceived(head, request, state);
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | Error e) {
         requestBody.release();
         throw e;
       }
@@ -448,13 +449,18 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     }
   }
 
+  /**
+   * Hand on the request whose body file is complete. Called by a task of the event loop, like {@linkplain
+   * #bodyFileFailed}, which only logs what the task throws: a failure, also an {@code Error}, is handed to the pipeline
+   * here, or else the client would wait for a response that never comes.
+   */
   private void bodyFileCompleted(ChannelHandlerContext ctx, ByteBuf mappedBody) {
     bodyFile = null;
     completingBody = false;
     bodyFileBacklogged = false;
     try {
       requestReceived(ctx, mappedBody);
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | Error e) {
       releaseBody(ctx);
       ctx.fireExceptionCaught(e);
       return;
@@ -469,9 +475,13 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       rejectBody(ctx, completingBody, rejection.errorCode(), rejection.getMessage());
       return;
     }
-    log.warn("Failed to write the body of a request on connection {} to a temporary file.", ctx.channel().id(),
-        cause);
-    rejectBody(ctx, completingBody, S3ErrorCode.InternalError, S3ErrorCode.InternalError.description());
+    log.warn("Failed to receive the body of a request on connection {}.", ctx.channel().id(), cause);
+    try {
+      rejectBody(ctx, completingBody, S3ErrorCode.InternalError, S3ErrorCode.InternalError.description());
+    } catch (RuntimeException | Error e) {
+      // E.g. the heap is still full; the pipeline closes the connection if it can't answer either.
+      ctx.fireExceptionCaught(e);
+    }
   }
 
   private void bodyFileDrained(ChannelHandlerContext ctx) {
@@ -489,7 +499,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     while (!completingBody && !rejected && (msg = heldMessages.poll()) != null) {
       try {
         decodeMessage(ctx, msg);
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | Error e) {
         ctx.fireExceptionCaught(e);
       } finally {
         ReferenceCountUtil.release(msg);
