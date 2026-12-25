@@ -11,9 +11,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.zip.CRC32;
@@ -328,68 +330,48 @@ public final class Checksums {
       default -> throw new IllegalArgumentException(algorithm + " is not a CRC.");
     };
 
+    // Usually all the parts but the last one have the same size.
+    Map<Long, Long> shifts = new HashMap<>();
     // The CRC of no content.
     long crc = toLong(calculator(algorithm).digest());
     for (int i = 0; i < partChecksums.size(); i++) {
-      crc = combine(crc, toLong(partChecksums.get(i)), partSizes.get(i), polynomial, width);
+      long shift = shifts.computeIfAbsent(partSizes.get(i), size -> shiftOf(size, polynomial, width));
+      crc = multiply(shift, crc, polynomial, width) ^ toLong(partChecksums.get(i));
     }
     return toBytes(crc, width / 8);
   }
 
-  private static long combine(long crc1, long crc2, long length2, long polynomial, int width) {
-    if (length2 <= 0) {
-      // An empty part, whose CRC is the one of no content.
-      return crc1;
-    }
-
-    // The operator of one zero bit, and then of two and four zero bits.
-    long[] odd = new long[width];
-    long[] even = new long[width];
-    odd[0] = polynomial;
-    long row = 1;
-    for (int n = 1; n < width; n++) {
-      odd[n] = row;
-      row <<= 1;
-    }
-    square(even, odd);
-    square(odd, even);
-
-    // Apply the operator of length2 zero bytes to crc1, squaring it for every bit of the length.
-    long length = length2;
-    long result = crc1;
-    do {
-      square(even, odd);
-      if ((length & 1) != 0) {
-        result = times(even, result);
-      }
-      length >>>= 1;
-      if (length == 0) {
-        break;
-      }
-      square(odd, even);
-      if ((length & 1) != 0) {
-        result = times(odd, result);
-      }
-      length >>>= 1;
-    } while (length != 0);
-    return result ^ crc2;
-  }
-
-  private static long times(long[] matrix, long vector) {
-    long sum = 0;
-    long remaining = vector;
-    for (int i = 0; remaining != 0; i++, remaining >>>= 1) {
+  /**
+   * What a CRC is multiplied by when {@code size} bytes follow its content: {@code x^(8 * size)} modulo the polynomial.
+   * A single polynomial takes the place of the matrix of zlib's original {@code crc32_combine}, whose squaring costs
+   * {@code width} times as much, which adds up to seconds for an upload of 10,000 parts.
+   */
+  private static long shiftOf(long size, long polynomial, int width) {
+    // The coefficients are reflected: the highest bit is the one of x^0.
+    long shift = 1L << (width - 1);
+    long power = 1L << (width - 1 - 8);
+    for (long remaining = size; remaining != 0; remaining >>>= 1) {
       if ((remaining & 1) != 0) {
-        sum ^= matrix[i];
+        shift = multiply(power, shift, polynomial, width);
       }
+      power = multiply(power, power, polynomial, width);
     }
-    return sum;
+    return shift;
   }
 
-  private static void square(long[] square, long[] matrix) {
-    for (int n = 0; n < matrix.length; n++) {
-      square[n] = times(matrix, matrix[n]);
+  /**
+   * The product of two reflected polynomials over GF(2), modulo the polynomial of a CRC.
+   */
+  private static long multiply(long a, long b, long polynomial, int width) {
+    long product = 0;
+    long multiple = b;
+    for (long bit = 1L << (width - 1); bit != 0; bit >>>= 1) {
+      if ((a & bit) != 0) {
+        product ^= multiple;
+      }
+      multiple = (multiple & 1) != 0 ? (multiple >>> 1) ^ polynomial : multiple >>> 1;
     }
+    return product;
   }
 
   private static byte[] toBytes(long value, int length) {

@@ -574,6 +574,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   an object with the `S3Client` when a default bucket is created. With `local-s3.events.executor=direct`, the default,
   the request waited for the listener that sent it, so the application hung until the client timed out; see
   [events of the Spring Boot starter](docs/embedding.md#events-of-the-spring-boot-starter).
++ `CompleteMultipartUpload` of an upload with thousands of parts no longer spends seconds of CPU on combining the CRCs of
+  the parts into the one of the object: 10,000 parts take milliseconds, rather than more than four seconds with
+  `CRC64NVME`, the default.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

@@ -76,6 +76,26 @@ class ChecksumsTest {
     }
   }
 
+  /**
+   * The parts of an upload usually have the same size, except for the last one.
+   */
+  @ParameterizedTest
+  @EnumSource(value = CheckSumAlgorithm.class, names = {"CRC32", "CRC32C", "CRC64NVME"})
+  void combinesTheCrcsOfPartsOfTheSameSize(CheckSumAlgorithm algorithm) throws IOException {
+    int partSize = 100_000;
+    byte[] whole = new byte[10 * partSize + 123];
+    new Random(42).nextBytes(whole);
+    List<byte[]> checksums = new ArrayList<>();
+    List<Long> sizes = new ArrayList<>();
+    for (int offset = 0; offset < whole.length; offset += partSize) {
+      int size = Math.min(partSize, whole.length - offset);
+      checksums.add(Checksums.compute(algorithm, new ByteArrayInputStream(whole, offset, size)));
+      sizes.add((long) size);
+    }
+    assertArrayEquals(Checksums.compute(algorithm, new ByteArrayInputStream(whole)),
+        Checksums.combine(algorithm, checksums, sizes));
+  }
+
   @Test
   void compositeChecksumIsTheChecksumOfThePartChecksums() throws IOException {
     byte[] part1 = Checksums.compute(CheckSumAlgorithm.SHA256, new ByteArrayInputStream("a".getBytes()));
