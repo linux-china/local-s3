@@ -8,6 +8,7 @@ import com.robothy.s3.core.model.BucketLifecycleConfiguration;
 import com.robothy.s3.core.model.BucketObjectLockConfiguration;
 import com.robothy.s3.core.model.IdentifiedBucketConfiguration;
 import com.robothy.s3.core.model.StoredBucketConfiguration;
+import com.robothy.s3.core.util.AnonymousReadPolicy;
 import com.robothy.s3.core.util.BucketEncryptionConfigurations;
 import com.robothy.s3.core.util.ObjectKeys;
 import com.robothy.s3.datatypes.AccessControlPolicy;
@@ -385,6 +386,35 @@ public class BucketMetadata {
   public void setPolicy(String policy) {
     this.policy = policy;
   }
+
+  /**
+   * What the {@linkplain #getPolicy() policy} says about anonymous reads. The document is parsed once per policy, since
+   * a website request asks for it several times.
+   *
+   * @return the parsed policy; one that says nothing if the bucket has none.
+   */
+  @JsonIgnore
+  public AnonymousReadPolicy getAnonymousReadPolicy() {
+    String document = policy;
+    ParsedPolicy cached = parsedPolicy;
+    if (cached == null || cached.document() != document) {
+      cached = new ParsedPolicy(document, AnonymousReadPolicy.parse(document));
+      parsedPolicy = cached;
+    }
+    return cached.anonymousRead();
+  }
+
+  /**
+   * The parsed form of a policy document, which is compared by identity like that of {@linkplain DefaultEncryption},
+   * so that every way to replace the policy, e.g. undoing a change, is noticed.
+   */
+  private record ParsedPolicy(String document, AnonymousReadPolicy anonymousRead) {
+  }
+
+  @JsonIgnore
+  @Getter(AccessLevel.NONE)
+  @Setter(AccessLevel.NONE)
+  private transient volatile ParsedPolicy parsedPolicy;
 
   /**
    * Get replication configuration.

@@ -3,6 +3,7 @@ package com.robothy.s3.core.model.internal;
 import static org.junit.jupiter.api.Assertions.*;
 import com.robothy.s3.core.exception.InvalidObjectKeyException;
 import com.robothy.s3.core.model.BucketLifecycleConfiguration;
+import com.robothy.s3.core.util.BucketPublicAccess;
 import com.robothy.s3.core.util.JsonUtils;
 import com.robothy.s3.datatypes.AccessControlPolicy;
 import com.robothy.s3.datatypes.Grant;
@@ -171,6 +172,36 @@ class BucketMetadataTest {
     bucket.recordUndo().undo();
     assertEquals(List.of("5", "4", "2", "1"), List.copyOf(restored.getVersionedObjectMap().keySet()),
         "A forgotten recording stops recording the versions it touched.");
+  }
+
+  @Test
+  void parsesThePolicyOncePerDocument() {
+    BucketMetadata bucket = new BucketMetadata();
+    bucket.setBucketName("site");
+    assertFalse(BucketPublicAccess.allowsAnonymousRead(bucket, "a.txt"));
+
+    bucket.setPolicy(readPolicy("public/*"));
+    assertSame(bucket.getAnonymousReadPolicy(), bucket.getAnonymousReadPolicy());
+    assertTrue(BucketPublicAccess.allowsAnonymousRead(bucket, "public/a.txt"));
+    assertFalse(BucketPublicAccess.allowsAnonymousRead(bucket, "a.txt"));
+
+    BucketMetadata.Undo undo = bucket.recordUndo();
+    bucket.setPolicy(readPolicy("*"));
+    assertTrue(BucketPublicAccess.allowsAnonymousRead(bucket, "a.txt"), "A replaced policy applies at once.");
+    undo.undo();
+    assertFalse(BucketPublicAccess.allowsAnonymousRead(bucket, "a.txt"), "An undone policy no longer applies.");
+    assertTrue(BucketPublicAccess.allowsAnonymousRead(bucket, "public/a.txt"));
+
+    assertFalse(JsonUtils.toJson(bucket).contains("parsedPolicy"));
+    assertFalse(JsonUtils.toJson(bucket).contains("anonymousReadPolicy"));
+
+    bucket.setPolicy(null);
+    assertFalse(BucketPublicAccess.allowsAnonymousRead(bucket, "public/a.txt"), "A deleted policy no longer applies.");
+  }
+
+  private static String readPolicy(String keys) {
+    return "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\","
+        + "\"Resource\":\"arn:aws:s3:::site/" + keys + "\"}]}";
   }
 
   private static VersionedObjectMetadata version(String etag) {
