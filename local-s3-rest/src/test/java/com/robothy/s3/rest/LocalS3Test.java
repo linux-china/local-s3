@@ -362,6 +362,53 @@ class LocalS3Test {
     }
   }
 
+  /**
+   * An operating system may drop an error that the client hasn't read yet when the connection is reset, as Windows
+   * does, so each error is read here before the rest of the body is sent: a server that closes the connection without
+   * receiving it then resets the connection on every operating system.
+   */
+  @Test
+  void receivesTheRestOfARejectedBodyBeforeClosingTheConnection() throws Exception {
+    int limit = 256 * 1024;
+    LocalS3 localS3 = LocalS3.builder().port(-1).buckets("limited")
+        .netty(netty -> netty.maxRequestBodySize(limit)).build();
+    localS3.start();
+    try {
+      assertErrorSurvivesTheBody(localS3.getPort(), "/limited/declared",
+          "Content-Length: " + 4 * limit + "\r\n\r\n", "x".repeat(4 * limit), "EntityTooLarge");
+      // The length is undeclared, so the body is only rejected once its first chunk exceeds the limit.
+      assertErrorSurvivesTheBody(localS3.getPort(), "/limited/undeclared",
+          "Transfer-Encoding: chunked\r\n\r\n" + chunk(limit + 1), chunk(4 * limit) + "0\r\n\r\n", "EntityTooLarge");
+      assertErrorSurvivesTheBody(localS3.getPort(), "/limited/%zz",
+          "Content-Length: " + limit + "\r\n\r\n", "x".repeat(limit), "InvalidURI");
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  private static String chunk(int size) {
+    return Integer.toHexString(size) + "\r\n" + "x".repeat(size) + "\r\n";
+  }
+
+  /**
+   * Send a {@code PUT} up to where it is rejected, and the rest of its body once the status of the error arrived.
+   */
+  private static void assertErrorSurvivesTheBody(int port, String target, String headersAndStart, String rest,
+                                                 String errorCode) throws Exception {
+    try (Socket socket = new Socket("127.0.0.1", port)) {
+      socket.setSoTimeout(10_000);
+      socket.getOutputStream().write(("PUT " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" + headersAndStart)
+          .getBytes(StandardCharsets.UTF_8));
+      socket.getOutputStream().flush();
+      assertEquals("HTTP/1.1 400", new String(socket.getInputStream().readNBytes(12), StandardCharsets.UTF_8), target);
+
+      socket.getOutputStream().write(rest.getBytes(StandardCharsets.UTF_8));
+      socket.getOutputStream().flush();
+      String response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      assertTrue(response.contains("<Code>" + errorCode + "</Code>"), target + ": " + response);
+    }
+  }
+
   @Test
   void shutdownRemovesShutdownHook() throws Exception {
     LocalS3 localS3 = LocalS3.builder().port(-1).build();

@@ -8,6 +8,7 @@ import com.robothy.s3.datatypes.enums.CheckSumAlgorithm;
 import com.robothy.netty.http.RouterHttpRequest;
 import com.robothy.netty.utils.RequestTargets;
 import com.robothy.s3.core.exception.S3ErrorCode;
+import com.robothy.s3.rest.LocalS3Config;
 import com.robothy.s3.rest.constants.AmzHeaderNames;
 import com.robothy.s3.rest.constants.AmzHeaderValues;
 import com.robothy.s3.rest.utils.ChecksumHeaders;
@@ -88,6 +89,12 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * The {@code x-amz-content-sha256} of a signed payload: the hex encoded SHA-256 of the body as it is received.
    */
   private static final Pattern PAYLOAD_HASH = Pattern.compile("[0-9a-fA-F]{64}");
+
+  /**
+   * The most bytes of a rejected body that are discarded. It doesn't depend on {@link #maxRequestBodySize}, which a
+   * body that is rejected for its size exceeds, but still ends a chunked body that never does.
+   */
+  static final long MAX_DISCARDED_BYTES = LocalS3Config.DEFAULT_MAX_REQUEST_BODY_SIZE;
 
   private final long maxRequestBodySize;
 
@@ -177,6 +184,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * Whether the body of the rejected request is still arriving, and is discarded before the connection is closed.
    */
   private boolean drainingRejectedBody;
+
+  /**
+   * The bytes of the rejected body that were discarded.
+   */
+  private long discardedBytes;
 
   /**
    * Create a decoder that buffers request bodies on the heap.
@@ -330,7 +342,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
         long decodedLength = awsChunkedDecodedLength(request.headers());
         receivedBytesLimit = decodedLength < 0 ? maxRequestBodySize : awsChunkedEncodedLimit(decodedLength);
         if (decodedLength > maxRequestBodySize || contentLength > receivedBytesLimit) {
-          rejectTooLarge(ctx);
+          rejectHead(ctx, request, contentLength, S3ErrorCode.EntityTooLarge, tooLargeMessage());
           return;
         }
         if (!startRequest(ctx, request, contentLength, decodedLength)) {
@@ -342,7 +354,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
         ByteBuf data = content.content();
         receivedBytes += data.readableBytes();
         if (receivedBytes > receivedBytesLimit) {
-          rejectTooLarge(ctx);
+          rejectBody(ctx, msg instanceof LastHttpContent, S3ErrorCode.EntityTooLarge, tooLargeMessage());
           return;
         }
 
@@ -454,12 +466,12 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private void bodyFileFailed(ChannelHandlerContext ctx, Throwable cause) {
     if (cause instanceof RequestBodyRejection rejection) {
       log.debug("Rejecting the body of a request on connection {}: {}", ctx.channel().id(), rejection.getMessage());
-      reject(ctx, rejection.errorCode(), rejection.getMessage());
+      rejectBody(ctx, completingBody, rejection.errorCode(), rejection.getMessage());
       return;
     }
     log.warn("Failed to write the body of a request on connection {} to a temporary file.", ctx.channel().id(),
         cause);
-    reject(ctx, S3ErrorCode.InternalError, S3ErrorCode.InternalError.description());
+    rejectBody(ctx, completingBody, S3ErrorCode.InternalError, S3ErrorCode.InternalError.description());
   }
 
   private void bodyFileDrained(ChannelHandlerContext ctx) {
@@ -504,7 +516,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     // An absolute-form target (e.g. "http://host/a") is converted to its path, "*" and others are not routable.
     RequestTargets.RequestTarget target = RequestTargets.parse(request.uri());
     if (target == null) {
-      reject(ctx, S3ErrorCode.BadRequest, "The request target is not supported.");
+      rejectHead(ctx, request, contentLength, S3ErrorCode.BadRequest, "The request target is not supported.");
       return false;
     }
     String uri = target.originForm();
@@ -522,7 +534,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       parameters = new HashMap<>(queryStringDecoder.parameters());
     } catch (IllegalArgumentException _) {
       // An escape that isn't two hexadecimal digits, e.g. %zz.
-      reject(ctx, S3ErrorCode.InvalidURI, S3ErrorCode.InvalidURI.description());
+      rejectHead(ctx, request, contentLength, S3ErrorCode.InvalidURI, S3ErrorCode.InvalidURI.description());
       return false;
     }
 
@@ -539,15 +551,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       RouterHttpRequest head = builder.build();
       RequestHeadVerifier.Outcome outcome = headVerifier.verifyHead(head);
       if (outcome instanceof RequestHeadVerifier.Rejection rejection) {
-        boolean expectsContinue =
-            HttpHeaderValues.CONTINUE.contentEqualsIgnoreCase(request.headers().get(HttpHeaderNames.EXPECT));
-        if (expectsContinue || request instanceof io.netty.handler.codec.http.FullHttpRequest) {
-          reject(ctx, rejection.errorCode(), rejection.message());
-        } else {
-          // The size limit was checked above, so draining the body is bounded by it.
-          receivedBytes = 0;
-          rejectAfterBody(ctx, rejection.errorCode(), rejection.message());
-        }
+        rejectHead(ctx, request, contentLength, rejection.errorCode(), rejection.message());
         return false;
       }
       verifiedHead = head;
@@ -571,8 +575,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     // No component limit: consolidating the components of a large body would copy it over and over.
     body = Unpooled.compositeBuffer(Integer.MAX_VALUE);
     receivedBytes = 0;
-    if (contentLength > requestBodyFileThreshold
-        && !receiveLargeBody(ctx, HttpMethod.PUT.equals(request.method()), contentLength)) {
+    if (contentLength > requestBodyFileThreshold && !receiveLargeBody(ctx, request, contentLength)) {
       return false;
     }
 
@@ -639,17 +642,19 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    *
    * @return {@code false} if the request is rejected, because the storage can't hold the body.
    */
-  private boolean receiveLargeBody(ChannelHandlerContext ctx, boolean put, long contentLength) {
+  private boolean receiveLargeBody(ChannelHandlerContext ctx, io.netty.handler.codec.http.HttpRequest request,
+                                   long contentLength) {
     HeapContent.Writer heapWriter = null;
     // An aws-chunked body is decoded as it is received, into its decoded length.
     long expectedLength = chunkSignatures == null ? contentLength : decodedContentLength;
-    if (heapBodyWriters != null && put && expectedLength <= RequestBodyFile.MAX_MAPPED_BYTES) {
+    if (heapBodyWriters != null && HttpMethod.PUT.equals(request.method())
+        && expectedLength <= RequestBodyFile.MAX_MAPPED_BYTES) {
       try {
         heapWriter = heapBodyWriters.apply(expectedLength).orElse(null);
       } catch (LocalS3Exception e) {
         log.debug("Rejecting a body of {} bytes on connection {}: {}", expectedLength, ctx.channel().id(),
             e.getMessage());
-        reject(ctx, e.getS3ErrorCode(), e.getMessage());
+        rejectHead(ctx, request, contentLength, e.getS3ErrorCode(), e.getMessage());
         return false;
       }
     }
@@ -712,9 +717,33 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     }
   }
 
-  private void rejectTooLarge(ChannelHandlerContext ctx) {
-    reject(ctx, S3ErrorCode.EntityTooLarge,
-        "Your request body exceeds the maximum allowed size of " + maxRequestBodySize + " bytes.");
+  private String tooLargeMessage() {
+    return "Your request body exceeds the maximum allowed size of " + maxRequestBodySize + " bytes.";
+  }
+
+  /**
+   * Answer a request of which only the head was received with an S3 error. A client that waits for
+   * {@code 100 Continue} doesn't send the body, so there is nothing to receive before the connection is closed.
+   */
+  private void rejectHead(ChannelHandlerContext ctx, io.netty.handler.codec.http.HttpRequest request,
+                          long contentLength, S3ErrorCode errorCode, String message) {
+    boolean nothingToReceive = !hasBody(request, contentLength)
+        || HttpHeaderValues.CONTINUE.contentEqualsIgnoreCase(request.headers().get(HttpHeaderNames.EXPECT))
+        || request instanceof io.netty.handler.codec.http.FullHttpRequest;
+    rejectBody(ctx, nothingToReceive, errorCode, message);
+  }
+
+  /**
+   * Answer the current request with an S3 error, and close the connection once nothing of its body is left to receive.
+   *
+   * @param received whether the body was received to its end, or none is going to be sent.
+   */
+  private void rejectBody(ChannelHandlerContext ctx, boolean received, S3ErrorCode errorCode, String message) {
+    if (received) {
+      reject(ctx, errorCode, message);
+    } else {
+      rejectAfterBody(ctx, errorCode, message);
+    }
   }
 
   /**
@@ -729,18 +758,19 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    */
   private void rejectAfterBody(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
     drainingRejectedBody = true;
+    discardedBytes = 0;
     writeRejection(ctx, errorCode, message);
   }
 
   /**
    * Discard a message of the body of a rejected request, and close the connection after its last one, or once more
-   * than the limit is received.
+   * than {@value #MAX_DISCARDED_BYTES} bytes are discarded.
    */
   private void drainRejectedBody(ChannelHandlerContext ctx, HttpObject msg) {
     if (msg instanceof HttpContent content) {
-      receivedBytes += content.content().readableBytes();
+      discardedBytes += content.content().readableBytes();
     }
-    if (msg instanceof LastHttpContent || msg.decoderResult().isFailure() || receivedBytes > receivedBytesLimit) {
+    if (msg instanceof LastHttpContent || msg.decoderResult().isFailure() || discardedBytes > MAX_DISCARDED_BYTES) {
       drainingRejectedBody = false;
       ctx.close();
     }

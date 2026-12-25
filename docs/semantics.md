@@ -96,6 +96,9 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
 + A request body is limited to 5 GiB by default (`netty(netty -> netty.maxRequestBodySize(...))`), and its header
   section to 16 KiB (`maxRequestHeaderSize`). A body whose declared `Content-Length` is already too large is rejected with
   `EntityTooLarge` before `100 Continue` is sent, so the client never uploads it.
++ A request that is rejected before its body is received, e.g. because the body is too large, is answered at once, and
+  its connection is closed. A client that sends the body anyway, since it didn't ask for `100 Continue`, can still read
+  the error: the rest of the body is received and discarded first, up to 5 GiB, whatever `maxRequestBodySize` is.
 + A connection on which nothing is read or written for 120 seconds is closed
   (`netty(netty -> netty.idleConnectionTimeoutSeconds(...))`, `0` for never), unless a request is being handled or its
   response sent. That includes a connection whose client stopped **in the middle of a request body**, e.g. because it

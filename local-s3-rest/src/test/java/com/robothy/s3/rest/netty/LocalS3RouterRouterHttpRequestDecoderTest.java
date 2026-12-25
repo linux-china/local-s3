@@ -451,6 +451,55 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
   }
 
   /**
+   * The rest of a body that fails to be written is received before the connection is closed, although reading was
+   * suspended for the backlog of its file.
+   */
+  @Test
+  void receivesTheRestOfABodyThatFailsToBeWritten(@TempDir Path directory) {
+    RequestBodyFileTest.ManualExecutor executor = new RequestBodyFileTest.ManualExecutor();
+    int size = (int) RequestBodyFile.HIGH_WATER_MARK + 2;
+    EmbeddedChannel failing = new EmbeddedChannel(new LocalS3HttpRequestDecoder(size, FILE_THRESHOLD,
+        new XmlMapper(), RequestHeadVerifier.ACCEPT_ALL, directory.resolve("missing"), executor));
+    byte[] content = randomBytes(size);
+    failing.writeInbound(request(size), content(content, 0, size - 1));
+    assertFalse(failing.config().isAutoRead(), "The file is backlogged.");
+
+    executor.runAll();
+    failing.runPendingTasks();
+    assertTrue(failing.isOpen(), "The end of the body is still to come.");
+    assertTrue(failing.config().isAutoRead(), "It can't be received while reading is suspended.");
+
+    failing.writeInbound(last(content, size - 1, size));
+    assertRejected(failing, S3ErrorCode.InternalError);
+  }
+
+  /**
+   * A chunked body may never end, so receiving the rest of a rejected one is bounded.
+   */
+  @Test
+  void closesTheConnectionOfARejectedBodyThatDoesNotEnd() {
+    DefaultHttpRequest endless = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.PUT, "/bucket/key");
+    HttpUtil.setTransferEncodingChunked(endless, true);
+    channel.writeInbound(endless, content(new byte[1025], 0, 1025));
+
+    // The same buffer over and over, so that no more than this is allocated.
+    ByteBuf chunk = Unpooled.wrappedBuffer(new byte[16 * 1024 * 1024]);
+    try {
+      long chunks = LocalS3HttpRequestDecoder.MAX_DISCARDED_BYTES / chunk.readableBytes();
+      for (long i = 0; i < chunks; i++) {
+        channel.writeInbound(new DefaultHttpContent(chunk.retainedDuplicate()));
+      }
+      assertTrue(channel.isOpen());
+
+      channel.writeInbound(content(new byte[1], 0, 1));
+      assertRejected(channel, S3ErrorCode.EntityTooLarge);
+      assertEquals(1, chunk.refCnt(), "The discarded chunks are released.");
+    } finally {
+      chunk.release();
+    }
+  }
+
+  /**
    * An aws-chunked body is decoded while it is written to its file, which then holds the decoded content, so that a
    * storage can take the file over like the one of any other upload.
    */
@@ -584,7 +633,7 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
 
     EmbeddedChannel limited = new EmbeddedChannel(new LocalS3HttpRequestDecoder(1024, 64 * 1024, new XmlMapper()));
     byte[] encoded = awsChunked(randomBytes(1025));
-    limited.writeInbound(awsChunkedRequest(encoded.length, 1025));
+    limited.writeInbound(awsChunkedRequest(encoded.length, 1025), last(encoded, 0, encoded.length));
     assertRejected(limited, S3ErrorCode.EntityTooLarge);
   }
 
@@ -594,7 +643,8 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
   @Test
   void rejectsAnAwsChunkedBodyWhoseChunkMetadataIsTooLarge() {
     EmbeddedChannel limited = new EmbeddedChannel(new LocalS3HttpRequestDecoder(1024, 64 * 1024, new XmlMapper()));
-    limited.writeInbound(awsChunkedRequest(1024 + 1024 / 32 + 64 * 1024 + 1, 1024));
+    byte[] encoded = new byte[1024 + 1024 / 32 + 64 * 1024 + 1];
+    limited.writeInbound(awsChunkedRequest(encoded.length, 1024), last(encoded, 0, encoded.length));
     assertRejected(limited, S3ErrorCode.EntityTooLarge);
   }
 

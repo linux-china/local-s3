@@ -587,6 +587,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   or an upload that was created without it, the default encryption that its bucket got since.
 + `CopyObject` with `x-amz-metadata-directive: REPLACE` and an `x-amz-meta-` header without a name answers
   `400 InvalidArgument`, like `PutObject`, rather than storing metadata with an empty name.
++ A body that is rejected for its size, or while it is received, is answered with the error also to a client that didn't
+  ask for `100 Continue`: the rest of the body is received before the connection is closed. Closing it at once reset
+  it, and the client, on Windows above all, got the reset instead of `EntityTooLarge`.
 + A connection whose client stopped in the middle of a request body, e.g. because it lost its network, is closed after
   `idleConnectionTimeoutSeconds`, and what was received of the body is discarded. It stayed open for good, with its
   temporary file or its share of `maxInMemoryBytes`. A client that pauses for longer within a body needs a longer

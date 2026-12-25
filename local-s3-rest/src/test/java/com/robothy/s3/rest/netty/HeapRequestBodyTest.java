@@ -157,6 +157,28 @@ class HeapRequestBodyTest {
     assertDoesNotThrow(() -> storage.put(new byte[BUDGET]), "Nothing stays reserved.");
   }
 
+  /**
+   * A client that didn't ask for {@code 100 Continue} sends the body anyway, which is received before the connection
+   * is closed.
+   */
+  @Test
+  void receivesABodyThatTheStorageCannotHoldBeforeClosingTheConnection() {
+    byte[] content = randomBytes(BUDGET + 1);
+    channel.writeInbound(request(HttpMethod.PUT, content.length), content(content, 0, 100));
+
+    FullHttpResponse response = channel.readOutbound();
+    try {
+      assertEquals(HttpResponseStatus.valueOf(S3ErrorCode.InsufficientStorage.httpStatus()), response.status());
+    } finally {
+      response.release();
+    }
+    assertTrue(channel.isOpen(), "The end of the body is still to come.");
+
+    channel.writeInbound(last(content, 100, content.length));
+    assertFalse(channel.isOpen());
+    assertDoesNotThrow(() -> storage.put(new byte[BUDGET]), "Nothing stays reserved.");
+  }
+
   @Test
   void anAbortedBodyGivesItsSpaceBack() {
     byte[] content = randomBytes(BUDGET);
