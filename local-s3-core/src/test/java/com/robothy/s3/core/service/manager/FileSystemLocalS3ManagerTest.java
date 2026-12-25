@@ -28,6 +28,7 @@ import com.robothy.s3.core.model.request.UploadPartOptions;
 import com.robothy.s3.core.service.BucketService;
 import com.robothy.s3.core.service.ObjectService;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +38,8 @@ import java.nio.file.Path;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 import com.robothy.s3.core.TestFiles;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -464,7 +467,7 @@ class FileSystemLocalS3ManagerTest {
       putObject(manager.objectService(), KEY, "v2");
       manager.objectService().deleteObject(BUCKET, "deleted");
       assertEquals(3, storedObjects().size(), "The replaced content is kept until the change is written.");
-      copyDirectory(dataPath, killed);
+      copyDataDirectory(store, dataPath, killed);
 
       store.flush();
       long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
@@ -486,16 +489,37 @@ class FileSystemLocalS3ManagerTest {
     }
   }
 
-  private static void copyDirectory(Path source, Path target) throws IOException {
+  /**
+   * Copy a data directory while its store is open, as it is on the disk: what the store hasn't written isn't copied.
+   */
+  private static void copyDataDirectory(LocalS3Store store, Path source, Path target) throws IOException {
+    Path storeFile = source.resolve(LocalS3Store.FILE_NAME);
     try (Stream<Path> paths = Files.walk(source)) {
       for (Path path : paths.toList()) {
         Path copy = target.resolve(source.relativize(path).toString());
         if (Files.isDirectory(path)) {
           Files.createDirectories(copy);
+        } else if (path.equals(storeFile)) {
+          copyStoreFile(store, copy);
         } else {
           Files.copy(path, copy);
         }
       }
+    }
+  }
+
+  /**
+   * An open store locks its file, and Windows refuses to read a locked file except through the handle that locked it.
+   * MVStore reads it through that handle to back it up, which commits nothing, but only writes the backup to a ZIP.
+   */
+  private static void copyStoreFile(LocalS3Store store, Path copy) throws IOException {
+    ByteArrayOutputStream zip = new ByteArrayOutputStream();
+    try (ZipOutputStream out = new ZipOutputStream(zip)) {
+      store.store().getFileStore().backup(out);
+    }
+    try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip.toByteArray()))) {
+      assertNotNull(in.getNextEntry(), "The backup holds the file of the store.");
+      Files.copy(in, copy);
     }
   }
 
