@@ -56,14 +56,27 @@ public class LocalS3ApplicationEventPublisher implements S3ChangeListener, Appli
     if (event.getApplicationContext() != applicationContext || refreshed) {
       return;
     }
+    S3Change next;
+    while ((next = nextPending()) != null) {
+      // Not under the lock: a listener may wait for another thread that changes the service, e.g. the one that handles
+      // the request of its S3 client, which has to add its change to the queue.
+      publisher().publishEvent(next);
+    }
+  }
+
+  /**
+   * Take the next change that was kept, or stop keeping them if there is none. Both under one lock, so that no change is
+   * left in the queue, nor published before the ones that were kept.
+   *
+   * @return the change, or {@code null} if every change that was kept is published.
+   */
+  private S3Change nextPending() {
     synchronized (pending) {
-      // A listener that changes the service while the kept changes are published adds its changes to the queue, and
-      // they are published after the others, like they would be once the context is refreshed.
-      S3Change next;
-      while ((next = pending.poll()) != null) {
-        publisher().publishEvent(next);
+      S3Change next = pending.poll();
+      if (next == null) {
+        refreshed = true;
       }
-      refreshed = true;
+      return next;
     }
   }
 

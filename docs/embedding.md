@@ -735,6 +735,12 @@ every listener of the service, the `listener(...)` of a `LocalS3BuilderCustomize
 `events(events -> events.executor(...))` overrides it. When the context closes, the service stops first, then `virtual`
 delivers the changes still queued, waiting up to 10 seconds.
 
+**Changes made while the application starts**, e.g. of the default buckets, are kept until the application context is
+refreshed, since it registers the `@EventListener` methods only then. The thread that refreshes the context publishes
+them in committed order, whichever the executor. A change made meanwhile, e.g. by a listener that uploads an object with
+the `S3Client`, is published after them on the same thread, so its S3 response doesn't wait for the listeners, not even
+with `direct`.
+
 A complete "process each upload" listener:
 
 ```yaml

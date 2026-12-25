@@ -570,6 +570,10 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + **A `PERSISTENCE` service that fails to start releases its data directory**, e.g. when its port is taken or its metadata
   can't be loaded. The directory stayed locked until the JVM exited, so another process that opened it failed with a
   `DataPathLockedException`, even after `close()`.
++ **A listener of the Spring Boot starter can change the service with a client while the application starts**, e.g. upload
+  an object with the `S3Client` when a default bucket is created. With `local-s3.events.executor=direct`, the default,
+  the request waited for the listener that sent it, so the application hung until the client timed out; see
+  [events of the Spring Boot starter](docs/embedding.md#events-of-the-spring-boot-starter).
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

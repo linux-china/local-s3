@@ -1,6 +1,7 @@
 package com.robothy.s3.spring.boot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.robothy.s3.core.event.S3Change;
@@ -17,6 +18,9 @@ import java.util.concurrent.Executors;
 
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -112,6 +116,26 @@ class LocalS3EventsTest {
       assertEquals(List.of("while-initializing.txt", "after-refresh.txt"),
           context.getBean(Listeners.class).objects.stream().map(S3Change::key).toList());
     });
+  }
+
+  /**
+   * A listener of a kept change can change the service over HTTP, which another thread handles: its request is answered
+   * while the kept changes are published, and its own change is published after them.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"direct", "virtual"})
+  void aListenerOfAKeptChangeCanChangeTheServiceWithAClient(String executor) {
+    runner.withPropertyValues("local-s3.events.executor=" + executor, "local-s3.buckets=events,others")
+        .withUserConfiguration(UploadingListener.class).run(context -> {
+          UploadingListener uploading = context.getBean(UploadingListener.class);
+          assertNull(uploading.failure, "The upload of the listener succeeds.");
+          awaitSize(uploading.changes, 3);
+          assertEquals(List.of("events", "others", "events/by-listener.txt"), uploading.changes);
+
+          put(context.getBean(LocalS3.class), "after-refresh.txt");
+          awaitSize(uploading.changes, 4);
+          assertEquals("events/after-refresh.txt", uploading.changes.getLast());
+        });
   }
 
   @Test
@@ -285,6 +309,39 @@ class LocalS3EventsTest {
         release.await();
         keys.add(change.key());
         threads.add(Thread.currentThread().getName());
+      }
+    }
+
+  }
+
+  /**
+   * Uploads an object with a client once the bucket {@code events} is created.
+   */
+  @Configuration(proxyBeanMethods = false)
+  static class UploadingListener {
+
+    final List<String> changes = new CopyOnWriteArrayList<>();
+
+    volatile Exception failure;
+
+    private final ObjectProvider<S3Client> s3;
+
+    UploadingListener(ObjectProvider<S3Client> s3) {
+      this.s3 = s3;
+    }
+
+    @EventListener
+    void onChange(S3Change change) {
+      changes.add(change.key() == null ? change.bucketName() : change.bucketName() + "/" + change.key());
+      if (change.type() == S3ChangeType.BUCKET_CREATED && change.bucketName().equals("events")) {
+        try {
+          // Bounded, so that a request that waits for this listener fails the test rather than hangs it.
+          s3.getObject().putObject(request -> request.bucket("events").key("by-listener.txt")
+              .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(10))),
+              RequestBody.fromString("Hello"));
+        } catch (Exception e) {
+          failure = e;
+        }
       }
     }
 
