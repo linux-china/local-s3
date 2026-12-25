@@ -824,9 +824,12 @@ parameter types into test methods and lifecycle methods:
 + `LocalS3Endpoint`
 + `com.robothy.s3.rest.LocalS3`, the service itself
 
-The `S3AsyncClient`, the `S3Presigner` and the `S3TransferManager` are closed when the context they were injected into
-ends. These are the clients that `local-s3-spring-boot-starter` defines as beans, so a test moves between the two
-without changing what it asks for.
+The extension closes the clients it injects, so a test doesn't have to: a client injected into a test method, a
+`@BeforeEach` or an `@AfterEach` method when that test is done, and one injected into a `@BeforeAll` or an `@AfterAll`
+method, or into the constructor, when the class is done. This needs JUnit 5.13 or later; with an earlier version the
+clients stay open. The `S3Client`, the `S3AsyncClient`, the `S3Presigner` and the `S3TransferManager` are also the
+clients that `local-s3-spring-boot-starter` defines as beans, so a test moves between the two without changing what it
+asks for.
 
 Example 1: inject an `S3Client` into a test method.
 
@@ -958,6 +961,29 @@ If `@LocalS3` is on a test method, the extension creates an exclusive service fo
 A `@Nested` class that is annotated itself gets a service of its own, and a test is always given the innermost service:
 the one of its method, then the one of its class, then the one of an enclosing class. Services are kept per test class
 and method rather than per thread, so they work the same when tests run in parallel.
+
+A test class also takes the annotation from a superclass or from an interface it implements. Each such class gets a
+service of its own, including a `@Nested` one, and the services of a base class share its configuration, not their
+content. `@LocalS3` on the class itself replaces the inherited one as a whole; their attributes aren't merged.
+
+To give a configuration a name, put `@LocalS3` on an annotation of your own, which then works on classes and on methods:
+
+```java
+@LocalS3(buckets = "my-bucket", seed = "classpath:fixtures/s3")
+@Target({ElementType.TYPE, ElementType.METHOD})
+@Retention(RetentionPolicy.RUNTIME)
+@interface MyS3 {
+}
+
+@MyS3
+class AppTest {
+
+  @Test
+  void test(S3Client s3) {
+    s3.headBucket(b -> b.bucket("my-bucket"));
+  }
+}
+```
 
 ## Testcontainers
 

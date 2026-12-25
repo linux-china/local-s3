@@ -13,6 +13,7 @@ import com.robothy.s3.jupiter.supplier.DataPathSupplier;
 import com.robothy.s3.rest.LocalS3Seeder;
 import com.robothy.s3.rest.bootstrap.LocalS3Mode;
 import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
@@ -38,8 +39,8 @@ import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
  *   {@code getS3Manager().addChangeListener(...)}. The extension shuts it down; a test must not.</li>
  * </ul>
  *
- * <p>The clients with threads of their own, i.e. the {@code S3AsyncClient}, the {@code S3Presigner} and the
- * {@code S3TransferManager}, are closed when the context they were injected into ends.
+ * <p>The injected clients are closed when the context they were injected into ends, i.e. the test, or the class for a
+ * client injected into a {@code @BeforeAll} method, with JUnit 5.13 or later. A test doesn't have to close them.
  *
  * <p>Signature verification is off unless {@linkplain #accessKey()} and {@linkplain #secretKey()} are set,
  * which makes the service reject a request that isn't signed with them and gives the injected clients those
@@ -61,9 +62,14 @@ import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
  * If {@code @LocalS3} is on a test method, the extension creates an exclusive service
  * for the method and shut down the service in the "after each" callback.
  *
+ * <p>A test class inherits the annotation of its superclass and of the interfaces it implements, with a service of its
+ * own, unless it is annotated itself. {@code @LocalS3} can also be put on another annotation, to give a configuration a
+ * name.
+ *
  */
 @Target({ElementType.TYPE, ElementType.METHOD, ElementType.PARAMETER})
 @Retention(RetentionPolicy.RUNTIME)
+@Inherited
 @ExtendWith(LocalS3Extension.class)
 @ExtendWith(S3ClientResolver.class)
 @ExtendWith(S3AsyncClientResolver.class)

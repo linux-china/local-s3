@@ -1,6 +1,7 @@
 package com.robothy.s3.jupiter.extensions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -13,8 +14,11 @@ import java.io.StringWriter;
 import java.net.Socket;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -26,7 +30,10 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.junit.platform.launcher.listeners.TestExecutionSummary;
+import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3tables.S3TablesClient;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
 
 /**
  * Every service that {@code @LocalS3} launches serves the tests of the class or method it annotates, including the
@@ -56,6 +63,18 @@ class ServiceLifecycleTest {
       assertThrows(IOException.class, () -> new Socket("127.0.0.1", port.getValue()).close(),
           "The service of \"" + port.getKey() + "\" is shut down.");
     }
+  }
+
+  @Test
+  void eachInjectedClientIsClosedWithTheContextItWasInjectedInto() {
+    ClientsFixture.ofTheClass = null;
+    ClientsFixture.ofTheMethod = null;
+    TestExecutionSummary summary = run(ClientsFixture.class, false);
+
+    assertEquals(0, summary.getTotalFailureCount(), () -> failures(summary));
+    assertEquals(1, summary.getTestsSucceededCount());
+    ClientsFixture.ofTheClass.assertSyncClientsClosed();
+    ClientsFixture.ofTheClass.assertEveryAsyncClientClosed();
   }
 
   private static TestExecutionSummary run(Class<?> testClass, boolean parallel) {
@@ -143,6 +162,75 @@ class ServiceLifecycleTest {
         client.listBuckets();
       }
 
+    }
+
+  }
+
+  /**
+   * Only runs when {@linkplain ServiceLifecycleTest} runs it.
+   */
+  @LocalS3
+  @EnabledIf("com.robothy.s3.jupiter.extensions.ServiceLifecycleTest#runningFixture")
+  static class ClientsFixture {
+
+    static Clients ofTheClass;
+
+    static Clients ofTheMethod;
+
+    @BeforeAll
+    static void injectIntoTheClass(S3Client s3, S3AsyncClient async, S3VectorsClient vectors, S3TablesClient tables) {
+      ofTheClass = new Clients(s3, async, vectors, tables);
+    }
+
+    @Test
+    void injectIntoTheMethod(S3Client s3, S3AsyncClient async, S3VectorsClient vectors, S3TablesClient tables) {
+      ofTheMethod = new Clients(s3, async, vectors, tables);
+      ofTheMethod.use();
+    }
+
+    @AfterEach
+    void theClientsOfTheMethodServeUntilItsEnd() {
+      ofTheMethod.use();
+    }
+
+    @AfterAll
+    static void onlyTheClientsOfTheMethodAreClosed() {
+      ofTheMethod.assertSyncClientsClosed();
+      ofTheClass.use();
+    }
+
+  }
+
+  record Clients(S3Client s3, S3AsyncClient async, S3VectorsClient vectors, S3TablesClient tables) {
+
+    void use() {
+      s3.listBuckets();
+      async.listBuckets().join();
+      vectors.listVectorBuckets(request -> {
+      });
+      tables.listTableBuckets(request -> {
+      });
+    }
+
+    /**
+     * A closed client tells so with an {@code IllegalStateException}; one that is open while the service is shut down
+     * fails with an {@code SdkClientException}.
+     */
+    void assertSyncClientsClosed() {
+      assertThrows(IllegalStateException.class, s3::listBuckets);
+      assertThrows(IllegalStateException.class, () -> vectors.listVectorBuckets(request -> {
+      }));
+      assertThrows(IllegalStateException.class, () -> tables.listTableBuckets(request -> {
+      }));
+    }
+
+    /**
+     * The async clients of the AWS SDK share an event loop that ends with the last of them, and a closed one still
+     * sends requests until then. So this tells that every async client is closed, not only this one.
+     */
+    void assertEveryAsyncClientClosed() {
+      CompletionException failure = assertThrows(CompletionException.class, () -> async.listBuckets().join());
+      assertInstanceOf(RejectedExecutionException.class, failure.getCause().getCause());
     }
 
   }

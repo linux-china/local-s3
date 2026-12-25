@@ -36,21 +36,25 @@ public abstract class AbstractLocalS3ParameterResolver implements ParameterResol
   }
 
   /**
-   * Resolve the parameter against a running service. The resolvers that need more than the port and the annotation,
-   * e.g. the service itself or a client that has to be closed, override it.
+   * Resolve the parameter against a running service, and close it with the context if it is
+   * {@linkplain AutoCloseable}, as every client of the AWS SDK is: a synchronous one keeps its connections open until
+   * it is garbage collected otherwise. The resolvers that need more than the port and the annotation, e.g. the service
+   * itself, or that close more than the parameter, override it.
    *
    * @param service the service that serves the context.
    * @param context the context of the parameter, whose store closes what {@linkplain #closeWith} is given.
    * @return the resolved parameter.
    */
   Object resolve(LocalS3Extension.Service service, ExtensionContext context) {
-    return resolve(service.port(), service.config());
+    Object parameter = resolve(service.port(), service.config());
+    return parameter instanceof AutoCloseable closeable ? closeWith(context, closeable) : parameter;
   }
 
   protected abstract String className();
 
   /**
-   * Resolve the parameter against the service that the annotation launched.
+   * Resolve the parameter against the service that the annotation launched. A parameter that is
+   * {@linkplain AutoCloseable} is closed when its context ends, so it must not be shared with another one.
    *
    * @param port the TCP port the service listens on.
    * @param s3Config the annotation the service was launched from; {@code null} if it couldn't be read,
@@ -60,8 +64,8 @@ public abstract class AbstractLocalS3ParameterResolver implements ParameterResol
   protected abstract Object resolve(int port, LocalS3 s3Config);
 
   /**
-   * Close a resource, e.g. a client with threads of its own, when the context of the parameter it was injected into
-   * ends, which JUnit 5.13 and later do with the values of the store that are {@linkplain AutoCloseable}.
+   * Close a resource, e.g. a client, when the context of the parameter it was injected into ends, which JUnit 5.13 and
+   * later do with the values of the store that are {@linkplain AutoCloseable}.
    *
    * @param context the context of the parameter.
    * @param resource the resource to close.

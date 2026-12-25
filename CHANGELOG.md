@@ -775,6 +775,15 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + `netty-http-router` no longer keeps the jar file of a `classpath:` static resource open after its class loader is
   closed, which prevented deleting the jar on Windows, and a response no longer fails halfway when another class loader
   of the same jar is closed.
++ **`@LocalS3` works on a superclass, an interface and an annotation of your own.** The extension was registered there,
+  but launched no service, so injecting a client failed, and a method with such an annotation was silently given the
+  service of its class. Each class that takes the annotation from another one has a service of its own, including a
+  `@Nested` one, which used the service of its enclosing class before; see
+  [`@LocalS3` on test classes and test methods](docs/embedding.md#locals3-on-test-classes-and-test-methods).
++ `@LocalS3` closes every client that it injects, with JUnit 5.13 or later. The `S3Client`, `S3VectorsClient` and
+  `S3TablesClient` were left open, so the connections of a large suite added up until a garbage collection. A client
+  that a test keeps in a static field no longer works after the test; one injected into `@BeforeAll` does until the
+  class is done.
 + **`LocalS3Container` lets Docker allocate the host port**, rather than picking a free one itself and binding it as a
   fixed port. Between opening a `ServerSocket(0)` to find the port and the container binding it, any other process
   could take it, so test classes running at the same time failed now and then with `port is already allocated`. The

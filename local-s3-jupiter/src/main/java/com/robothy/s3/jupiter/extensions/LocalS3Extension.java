@@ -4,6 +4,7 @@ import com.robothy.s3.jupiter.LocalS3;
 import com.robothy.s3.jupiter.supplier.DataPathSupplier;
 import com.robothy.s3.rest.LocalS3Environment;
 import com.robothy.s3.rest.LocalS3Seeder;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.platform.commons.support.AnnotationSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,19 +52,15 @@ public class LocalS3Extension implements BeforeAllCallback, AfterAllCallback, Be
 
   @Override
   public void beforeAll(ExtensionContext context) {
-    LocalS3 s3Config = context.getRequiredTestClass().getAnnotation(LocalS3.class);
-    if (s3Config != null) {
-      start(context, s3Config, context.getRequiredTestClass() + LOCAL_S3_PORT_STORE_SUFFIX);
-    }
+    Class<?> testClass = context.getRequiredTestClass();
+    annotation(testClass).ifPresent(s3Config -> start(context, s3Config, testClass + LOCAL_S3_PORT_STORE_SUFFIX));
   }
 
   @Override
   public void beforeEach(ExtensionContext context) {
     Method testMethod = context.getRequiredTestMethod();
-    LocalS3 s3Config = testMethod.getAnnotation(LocalS3.class);
-    if (s3Config != null) {
-      start(context, s3Config, context.getRequiredTestClass() + (testMethod + LOCAL_S3_PORT_STORE_SUFFIX));
-    }
+    annotation(testMethod).ifPresent(s3Config ->
+        start(context, s3Config, context.getRequiredTestClass() + (testMethod + LOCAL_S3_PORT_STORE_SUFFIX)));
   }
 
   @Override
@@ -87,6 +85,15 @@ public class LocalS3Extension implements BeforeAllCallback, AfterAllCallback, Be
    */
   static Optional<Service> service(ExtensionContext context) {
     return Optional.ofNullable(context.getStore(NAMESPACE).get(SERVICE_KEY, Service.class));
+  }
+
+  /**
+   * The annotation of a test class or method, looked up the way JUnit looks up the {@code @ExtendWith} that registers
+   * this extension. A narrower lookup would leave a test with the extension, but without a service, or with the one of
+   * its class instead of its own.
+   */
+  private static Optional<LocalS3> annotation(AnnotatedElement element) {
+    return AnnotationSupport.findAnnotation(element, LocalS3.class);
   }
 
   private void start(ExtensionContext context, LocalS3 s3Config, String portKey) {
