@@ -56,8 +56,8 @@ public class LocalS3HttpMessageHandler extends ChannelInboundHandlerAdapter {
   private final RequestGate requestGate;
 
   /**
-   * Requests received, e.g. pipelined, while another request of the connection is in flight. Only accessed on the
-   * event loop.
+   * Requests received while another request of the connection is in flight, unless the decoder holds them back, like
+   * {@linkplain LocalS3HttpRequestDecoder} does. Only accessed on the event loop.
    */
   private final Queue<ReceivedRequest> pendingRequests = new ArrayDeque<>();
 

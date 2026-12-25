@@ -15,6 +15,9 @@ import com.robothy.s3.rest.model.request.DecodedAmzRequestBody;
 import com.robothy.s3.rest.utils.RequestUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.DefaultHttpRequest;
@@ -36,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -401,6 +405,46 @@ class LocalS3RouterRouterHttpRequestDecoderTest {
     } finally {
       async.finishAndReleaseAll();
     }
+  }
+
+  /**
+   * The rest of a rejected body may already be held, behind a body file that was completed; the connection is then
+   * closed, rather than waiting for more of it.
+   */
+  @Test
+  void closesTheConnectionOfARejectedRequestThatWasHeldWithItsBody() {
+    RequestBodyFileTest.ManualExecutor executor = new RequestBodyFileTest.ManualExecutor();
+    EmbeddedChannel async = asyncChannel(executor);
+    byte[] large = randomBytes(100);
+    async.writeInbound(request(large.length), last(large, 0, large.length),
+        request(1025), content(new byte[1025], 0, 1000), last(new byte[1025], 1000, 1025));
+
+    executor.runAll();
+    async.runPendingTasks();
+
+    async.<ReceivedRequest>readInbound().request().getBody().release();
+    assertRejected(async, S3ErrorCode.EntityTooLarge);
+  }
+
+  /**
+   * The body of a rejected request may end before the error is written, e.g. while the response before it still fills
+   * the send buffer; closing the connection then would discard the error.
+   */
+  @Test
+  void closesTheConnectionOfARejectedBodyOnceTheErrorIsWritten() {
+    AtomicReference<Runnable> write = new AtomicReference<>();
+    EmbeddedChannel slow = new EmbeddedChannel(new ChannelOutboundHandlerAdapter() {
+      @Override
+      public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+        write.set(() -> ctx.writeAndFlush(msg, promise));
+      }
+    }, new LocalS3HttpRequestDecoder(1024, FILE_THRESHOLD, new XmlMapper()));
+
+    slow.writeInbound(request(1025), last(new byte[1025], 0, 1025));
+    assertTrue(slow.isOpen(), "The error isn't written yet.");
+
+    write.get().run();
+    assertRejected(slow, S3ErrorCode.EntityTooLarge);
   }
 
   /**

@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
@@ -116,6 +117,40 @@ class LargeUploadTest {
         assertTrue(second > 0, "The pipelined GET is answered after the PUT.");
         int bodyStart = text.indexOf("\r\n\r\n", second) + 4;
         assertArrayEquals(content, Arrays.copyOfRange(responses, bodyStart, responses.length));
+      }
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  /**
+   * A request that is rejected without being handled, e.g. for its malformed URL, is answered after the one it was
+   * pipelined after, whose response is large enough to be written in many parts. One with a body is rejected before
+   * that is received.
+   */
+  @ParameterizedTest
+  @CsvSource({"PERSISTENCE, GET, ''", "PERSISTENCE, PUT, hello", "IN_MEMORY, GET, ''", "IN_MEMORY, PUT, hello"})
+  void rejectsARequestPipelinedAfterADownloadInOrder(LocalS3Mode mode, String method, String body,
+                                                     @TempDir Path dataPath) throws Exception {
+    LocalS3 localS3 = start(mode, dataPath);
+    try {
+      byte[] content = randomBytes(8 * 1024 * 1024);
+      assertEquals(200, send(localS3, "PUT", "/bucket/large", content).statusCode());
+      try (Socket socket = new Socket("127.0.0.1", localS3.getPort())) {
+        socket.setSoTimeout(30_000);
+        socket.getOutputStream().write(("GET /bucket/large HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            + method + " /bucket/%zz HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + body.length() + "\r\n\r\n"
+            + body).getBytes(StandardCharsets.ISO_8859_1));
+        socket.getOutputStream().flush();
+        byte[] responses = socket.getInputStream().readAllBytes();
+
+        String text = new String(responses, StandardCharsets.ISO_8859_1);
+        assertTrue(text.startsWith("HTTP/1.1 200 "), text.substring(0, Math.min(200, text.length())));
+        int bodyStart = text.indexOf("\r\n\r\n") + 4;
+        assertArrayEquals(content, Arrays.copyOfRange(responses, bodyStart, bodyStart + content.length));
+        String second = text.substring(bodyStart + content.length);
+        assertTrue(second.startsWith("HTTP/1.1 400 "), second);
+        assertTrue(second.contains("<Code>InvalidURI</Code>"), second);
       }
     } finally {
       localS3.shutdown();

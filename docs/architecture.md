@@ -73,7 +73,9 @@ socket ─▶ event loop (Netty)                                  ─▶ executo
   [Request validation](semantics.md#request-validation) for how much is discarded.
 + **Executor.** `LocalS3HttpMessageHandler` hands the request to the executor, which all connections share, and stops
   reading the connection until the response is written. The requests of a connection are handled one at a time, in
-  order; a slow request only holds up its own connection.
+  order; a slow request only holds up its own connection. What was already read of a request that a client pipelined
+  waits in `LocalS3HttpRequestDecoder` until then as well, since the decoder answers some requests itself: neither a
+  rejection nor a `100 Continue` may overtake the response of the request before it.
 + **Routing.** `LocalS3Router` picks the route whose conditions on parameters and headers are the most specific, never
   depending on registration order. A request that still matches several routes equally, e.g. `?acl&tagging`, is
   answered with `InvalidRequest`. Routes are verified for ambiguity when the router is built.

@@ -20,6 +20,11 @@ final class ReadSuspensions {
 
   private final Set<Object> suspenders = Collections.newSetFromMap(new IdentityHashMap<>());
 
+  /**
+   * Run whenever the channel reads again; {@code null} for nothing.
+   */
+  private Runnable resumed;
+
   private ReadSuspensions() {
   }
 
@@ -44,7 +49,31 @@ final class ReadSuspensions {
     ReadSuspensions suspensions = of(channel);
     if (suspensions.suspenders.remove(suspender) && suspensions.suspenders.isEmpty() && channel.isActive()) {
       channel.config().setAutoRead(true);
+      if (suspensions.resumed != null) {
+        suspensions.resumed.run();
+      }
     }
+  }
+
+  /**
+   * Whether another handler than the given one suspends reading the channel.
+   *
+   * @param channel the channel.
+   * @param handler the handler that asks.
+   */
+  static boolean suspendedByAnother(Channel channel, Object handler) {
+    Set<Object> suspenders = of(channel).suspenders;
+    return suspenders.size() > (suspenders.contains(handler) ? 1 : 0);
+  }
+
+  /**
+   * Run an action whenever the channel reads again, in the place of the one that was set before.
+   *
+   * @param channel the channel.
+   * @param action the action, which may suspend reading again.
+   */
+  static void onResumed(Channel channel, Runnable action) {
+    of(channel).resumed = action;
   }
 
   private static ReadSuspensions of(Channel channel) {

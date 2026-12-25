@@ -557,6 +557,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   unknown element is answered `400 MalformedXML` now, like an element in the place of a text; see
   [lifecycle configuration](docs/semantics.md#lifecycle-configuration). A configuration that is already stored keeps the
   rules it had.
++ **A pipelined request that is rejected no longer overtakes the response before it.** The error of e.g. a malformed
+  URL or a body that is too large was sent before the response to the request in flight, which was then lost with the
+  connection; a `100 Continue` was sent too early as well. The connection of a rejected request whose body arrived with
+  it is closed once the error is written: it could be closed before that, which lost the error, or only once it was
+  idle for long enough; see [request validation](docs/semantics.md#request-validation).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a

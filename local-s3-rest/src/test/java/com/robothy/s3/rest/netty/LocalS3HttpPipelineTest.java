@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,6 +27,7 @@ import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.FileRegion;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.DecoderResult;
 import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.DefaultHttpRequest;
 import io.netty.handler.codec.http.DefaultLastHttpContent;
@@ -34,6 +36,7 @@ import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
@@ -55,8 +58,12 @@ import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.LoggerFactory;
 import tools.jackson.dataformat.xml.XmlMapper;
 
@@ -502,6 +509,108 @@ class LocalS3HttpPipelineTest {
     channel.runPendingTasks();
     channel.finishAndReleaseAll();
     assertTrue(executor.isEmpty());
+  }
+
+  private static void assertAnswered(EmbeddedChannel channel, HttpResponseStatus status, String content) {
+    FullHttpResponse response = channel.readOutbound();
+    assertNotNull(response, "No response; expected " + status);
+    try {
+      assertEquals(status, response.status());
+      String body = response.content().toString(StandardCharsets.UTF_8);
+      assertTrue(body.contains(content), body);
+    } finally {
+      response.release();
+    }
+  }
+
+  /**
+   * The requests that are answered without being handled: one whose target or head is refused, one that the HTTP codec
+   * fails to decode, and one whose body is too large, which has arrived with it.
+   */
+  static Stream<Arguments> rejectedRequests() {
+    DefaultHttpRequest undecodable = request(HttpMethod.GET, 0);
+    undecodable.setDecoderResult(DecoderResult.failure(new IllegalArgumentException("boom")));
+    return Stream.of(
+        Arguments.of("InvalidURI", List.of(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/bucket/%zz"),
+            LastHttpContent.EMPTY_LAST_CONTENT)),
+        Arguments.of("BadRequest", List.of(undecodable)),
+        Arguments.of("EntityTooLarge", List.of(request(HttpMethod.PUT, MAX_REQUEST_BODY_SIZE + 1),
+            new DefaultHttpContent(pooled(new byte[10])), new DefaultLastHttpContent(pooled(new byte[7])))));
+  }
+
+  /**
+   * A client takes the first response for that of its first request, so a request that is pipelined after it isn't
+   * rejected before that one is answered.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("rejectedRequests")
+  void answersTheRequestInFlightBeforeAPipelinedOneIsRejected(String error, List<HttpObject> rejected) {
+    Queue<Runnable> executor = new ArrayDeque<>();
+    EmbeddedChannel channel = channel(router((request, response) -> response.write("ok")), executor);
+
+    channel.writeInbound(request(HttpMethod.GET, 0), LastHttpContent.EMPTY_LAST_CONTENT);
+    channel.writeInbound(rejected.toArray());
+    assertNull(channel.readOutbound(), "The rejection waits for the request in flight.");
+    assertTrue(channel.isOpen());
+
+    executor.remove().run();
+    channel.runPendingTasks();
+
+    assertAnswered(channel, HttpResponseStatus.OK, "ok");
+    assertAnswered(channel, HttpResponseStatus.BAD_REQUEST, "<Code>" + error + "</Code>");
+    assertFalse(channel.isOpen(), "Nothing of the rejected request is left to receive.");
+    assertTrue(executor.isEmpty());
+    rejected.forEach(message -> assertEquals(0, message instanceof HttpContent content
+        && content != LastHttpContent.EMPTY_LAST_CONTENT ? content.refCnt() : 0));
+    assertFalse(channel.finishAndReleaseAll());
+  }
+
+  /**
+   * The rest of a rejected body is received before the connection is closed, wherever it was split.
+   */
+  @Test
+  void receivesTheRestOfARejectedBodyOfAPipelinedRequest() {
+    Queue<Runnable> executor = new ArrayDeque<>();
+    EmbeddedChannel channel = channel(router((request, response) -> response.write("ok")), executor);
+
+    channel.writeInbound(request(HttpMethod.GET, 0), LastHttpContent.EMPTY_LAST_CONTENT,
+        request(HttpMethod.PUT, MAX_REQUEST_BODY_SIZE + 1), new DefaultHttpContent(pooled(new byte[10])));
+    executor.remove().run();
+    channel.runPendingTasks();
+
+    assertAnswered(channel, HttpResponseStatus.OK, "ok");
+    assertAnswered(channel, HttpResponseStatus.BAD_REQUEST, "<Code>EntityTooLarge</Code>");
+    assertTrue(channel.isOpen(), "The end of the body is still to come.");
+    assertTrue(channel.config().isAutoRead());
+
+    channel.writeInbound(new DefaultLastHttpContent(pooled(new byte[7])));
+    assertFalse(channel.isOpen());
+    assertFalse(channel.finishAndReleaseAll());
+  }
+
+  /**
+   * An interim response before the response of the request in flight would be taken for one of that request.
+   */
+  @Test
+  void sendsContinueForAPipelinedRequestOnceTheOneInFlightIsAnswered() {
+    Queue<Runnable> executor = new ArrayDeque<>();
+    EmbeddedChannel channel = channel(router((request, response) -> response.write("ok")), executor);
+
+    DefaultHttpRequest second = request(HttpMethod.PUT, 4);
+    second.headers().set(HttpHeaderNames.EXPECT, HttpHeaderValues.CONTINUE);
+    channel.writeInbound(request(HttpMethod.GET, 0), LastHttpContent.EMPTY_LAST_CONTENT, second);
+    assertNull(channel.readOutbound());
+
+    executor.remove().run();
+    channel.runPendingTasks();
+    assertAnswered(channel, HttpResponseStatus.OK, "ok");
+    assertAnswered(channel, HttpResponseStatus.CONTINUE, "");
+
+    channel.writeInbound(new DefaultLastHttpContent(Unpooled.copiedBuffer("abcd", StandardCharsets.UTF_8)));
+    executor.remove().run();
+    channel.runPendingTasks();
+    assertAnswered(channel, HttpResponseStatus.OK, "ok");
+    assertFalse(channel.finishAndReleaseAll());
   }
 
   /**

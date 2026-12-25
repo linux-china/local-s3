@@ -77,6 +77,8 @@ import tools.jackson.dataformat.xml.XmlMapper;
  *   <li>The event loop never waits for the disk: a {@linkplain RequestBodyFile} writes on the body file executor, and
  *   the connection isn't read while more than {@value RequestBodyFile#HIGH_WATER_MARK} bytes wait, nor until the file is
  *   complete, so a fast client can't fill the memory and pipelined requests keep their order.</li>
+ *   <li>What was already read behind a request in flight isn't decoded before that is answered: this decoder answers
+ *   some requests itself, and a client takes the first response for that of its first request.</li>
  * </ul>
  */
 public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObject> {
@@ -167,7 +169,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private boolean completingBody;
 
   /**
-   * The messages decoded while {@link #completingBody}, which are decoded once the request is complete.
+   * The messages received while {@linkplain #holdsMessages}, which are decoded afterwards.
    */
   private final Queue<HttpObject> heldMessages = new ArrayDeque<>();
 
@@ -184,6 +186,11 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * Whether the body of the rejected request is still arriving, and is discarded before the connection is closed.
    */
   private boolean drainingRejectedBody;
+
+  /**
+   * The write of the error that answers the request whose body is discarded.
+   */
+  private ChannelFuture rejectionWritten;
 
   /**
    * The bytes of the rejected body that were discarded.
@@ -309,15 +316,13 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   }
 
   @Override
+  public void handlerAdded(ChannelHandlerContext ctx) {
+    ReadSuspensions.onResumed(ctx.channel(), () -> decodeHeldMessages(ctx));
+  }
+
+  @Override
   protected void decode(ChannelHandlerContext ctx, HttpObject msg, List<Object> out) {
-    if (rejected) {
-      if (drainingRejectedBody) {
-        drainRejectedBody(ctx, msg);
-      }
-      // The connection is closing after a rejected request; drop whatever is still arriving.
-      return;
-    }
-    if (completingBody) {
+    if (holdsMessages(ctx)) {
       // Released once it is decoded, or when the connection closes.
       heldMessages.add(ReferenceCountUtil.retain(msg));
       return;
@@ -326,9 +331,24 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   }
 
   /**
+   * Whether a request before the messages that arrive is still to be handed on, or to be answered, for which {@linkplain
+   * LocalS3HttpMessageHandler} suspends reading.
+   */
+  private boolean holdsMessages(ChannelHandlerContext ctx) {
+    return completingBody || ReadSuspensions.suspendedByAnother(ctx.channel(), this);
+  }
+
+  /**
    * Decode a message, and hand a complete request to the next handler.
    */
   private void decodeMessage(ChannelHandlerContext ctx, HttpObject msg) {
+    if (rejected) {
+      if (drainingRejectedBody) {
+        drainRejectedBody(ctx, msg);
+      }
+      // The connection is closing after a rejected request; drop whatever is still arriving.
+      return;
+    }
     DecoderResult decoderResult = msg.decoderResult();
     if (decoderResult.isFailure()) {
       rejectMalformed(ctx, decoderResult.cause());
@@ -465,8 +485,8 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       ctx.fireExceptionCaught(e);
       return;
     }
+    // Decodes the held messages, unless the request is in flight now.
     ReadSuspensions.resume(ctx.channel(), this);
-    decodeHeldMessages(ctx);
   }
 
   private void bodyFileFailed(ChannelHandlerContext ctx, Throwable cause) {
@@ -492,11 +512,12 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   }
 
   /**
-   * Decode the messages held while a body file was completed, until another one is.
+   * Decode the held messages, until the next ones have to be held again. Those behind a rejected request are its body,
+   * whose end closes the connection, or dropped.
    */
   private void decodeHeldMessages(ChannelHandlerContext ctx) {
     HttpObject msg;
-    while (!completingBody && !rejected && (msg = heldMessages.poll()) != null) {
+    while (!holdsMessages(ctx) && (msg = heldMessages.poll()) != null) {
       try {
         decodeMessage(ctx, msg);
       } catch (RuntimeException | Error e) {
@@ -504,9 +525,6 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
       } finally {
         ReferenceCountUtil.release(msg);
       }
-    }
-    if (rejected) {
-      releaseHeldMessages();
     }
   }
 
@@ -760,6 +778,7 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
    * Answer the current request with an S3 error and close the connection.
    */
   private void reject(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
+    releaseHeldMessages();
     writeRejection(ctx, errorCode, message).addListener(ChannelFutureListener.CLOSE);
   }
 
@@ -769,12 +788,12 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
   private void rejectAfterBody(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
     drainingRejectedBody = true;
     discardedBytes = 0;
-    writeRejection(ctx, errorCode, message);
+    rejectionWritten = writeRejection(ctx, errorCode, message);
   }
 
   /**
    * Discard a message of the body of a rejected request, and close the connection after its last one, or once more
-   * than {@value #MAX_DISCARDED_BYTES} bytes are discarded.
+   * than {@value #MAX_DISCARDED_BYTES} bytes are discarded, when the error is written.
    */
   private void drainRejectedBody(ChannelHandlerContext ctx, HttpObject msg) {
     if (msg instanceof HttpContent content) {
@@ -782,14 +801,14 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
     }
     if (msg instanceof LastHttpContent || msg.decoderResult().isFailure() || discardedBytes > MAX_DISCARDED_BYTES) {
       drainingRejectedBody = false;
-      ctx.close();
+      // The error may still wait for the client to read the response before it, and closing now would discard it.
+      rejectionWritten.addListener(ChannelFutureListener.CLOSE);
     }
   }
 
   private ChannelFuture writeRejection(ChannelHandlerContext ctx, S3ErrorCode errorCode, String message) {
     rejected = true;
     releaseBody(ctx);
-    releaseHeldMessages();
 
     // The headers and the body of an error report the same request and host IDs, like Amazon S3 does.
     String requestId = ResponseUtils.nextRequestId();
@@ -839,8 +858,9 @@ public class LocalS3HttpRequestDecoder extends MessageToMessageDecoder<HttpObjec
 
   @Override
   public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
-    releaseBody(ctx);
+    // First, as giving the body up may resume reading, which decodes them.
     releaseHeldMessages();
+    releaseBody(ctx);
     super.handlerRemoved(ctx);
   }
 
