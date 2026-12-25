@@ -12,6 +12,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
@@ -19,6 +20,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -236,6 +239,112 @@ class McpTest {
     } finally {
       localS3.shutdown();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/vnd.sqlite3"})
+  void readsABinaryTypeWhoseNameHasATextFormatAsBase64(String contentType) throws Exception {
+    LocalS3 localS3 = start();
+    try {
+      // Plain ASCII, so that it is the type that decides rather than the bytes.
+      assertReadAsBase64(localS3, contentType, "PK".getBytes(StandardCharsets.US_ASCII));
+      assertReadAsBase64(localS3, contentType, new byte[] {'P', 'K', 3, 4, 0, (byte) 0xFF, (byte) 0x80});
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
+  void readsContentOfATextTypeThatIsNotUtf8AsBase64() throws Exception {
+    LocalS3 localS3 = start();
+    try {
+      assertReadAsBase64(localS3, "text/plain; charset=gbk", "中文内容".getBytes("GBK"));
+      assertReadAsBase64(localS3, "text/csv; charset=utf-16le", "a,b".getBytes(StandardCharsets.UTF_16LE));
+      // E.g. stored with Content-Encoding: gzip.
+      assertReadAsBase64(localS3, "application/json", new byte[] {0x1F, (byte) 0x8B, 8, 0});
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"text/x-log", "Text/Plain; charset=UTF-8", "application/json", "application/x-ndjson",
+      "application/vnd.api+json; charset=utf-8", "application/xml", "application/atom+xml", "image/svg+xml",
+      "application/yaml", "application/x-yaml", "application/javascript", "application/toml", "application/sql"})
+  void readsUtf8OfATextTypeAsText(String contentType) throws Exception {
+    LocalS3 localS3 = start();
+    try {
+      call(localS3, "put_object", Map.of("bucket", "bucket", "key", "text", "content", "a中文",
+          "content_type", contentType));
+      JsonNode read = call(localS3, "read_object", Map.of("bucket", "bucket", "key", "text"));
+      assertEquals("utf-8", read.at("/structuredContent/encoding").asString(), read.toString());
+      assertEquals("a中文", read.at("/content/0/text").asString());
+      assertEquals("a中文", rpc(localS3, "resources/read", Map.of("uri", "s3://bucket/text"))
+          .at("/result/contents/0/text").asString());
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  @Test
+  void leavesOutTheCharactersThatARangeCuts() throws Exception {
+    LocalS3 localS3 = start();
+    try {
+      // "a" then three 3-byte characters: 10 bytes.
+      call(localS3, "put_object", Map.of("bucket", "bucket", "key", "zh.txt", "content", "a中文字"));
+
+      JsonNode head = readRange(localS3, "bytes=0-4");
+      assertEquals("a中", head.at("/content/0/text").asString(), head.toString());
+      assertEquals("bytes 0-3/10", head.at("/structuredContent/range").asString());
+      assertTrue(head.at("/structuredContent/truncated").asBoolean());
+      assertTrue(head.at("/content/1/text").asString().contains("bytes=4-"), head.toString());
+
+      JsonNode tail = readRange(localS3, "bytes=-5");
+      assertEquals("字", tail.at("/content/0/text").asString(), tail.toString());
+      assertEquals("bytes 7-9/10", tail.at("/structuredContent/range").asString());
+      assertFalse(tail.at("/structuredContent/truncated").asBoolean());
+      assertTrue(tail.at("/content/1/text").asString().contains("Bytes 5-6"), tail.toString());
+
+      JsonNode middle = readRange(localS3, "bytes=2-8");
+      assertEquals("文", middle.at("/content/0/text").asString(), middle.toString());
+      assertEquals("bytes 4-6/10", middle.at("/structuredContent/range").asString());
+
+      // Without a whole character there is no text to return, only the bytes.
+      JsonNode within = readRange(localS3, "bytes=2-4");
+      assertEquals("base64", within.at("/structuredContent/encoding").asString(), within.toString());
+      assertEquals("bytes 2-4/10", within.at("/structuredContent/range").asString());
+      assertEquals(Base64.getEncoder().encodeToString(
+              Arrays.copyOfRange("a中文字".getBytes(StandardCharsets.UTF_8), 2, 5)),
+          within.at("/content/1/resource/blob").asString());
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  private JsonNode readRange(LocalS3 localS3, String range) throws Exception {
+    return call(localS3, "read_object", Map.of("bucket", "bucket", "key", "zh.txt", "range", range));
+  }
+
+  /**
+   * Store the bytes with a content type, and read the same bytes back with the tool and as a resource.
+   */
+  private void assertReadAsBase64(LocalS3 localS3, String contentType, byte[] bytes) throws Exception {
+    String data = Base64.getEncoder().encodeToString(bytes);
+    call(localS3, "put_object", Map.of("bucket", "bucket", "key", "binary", "content", data, "encoding", "base64",
+        "content_type", contentType));
+
+    JsonNode read = call(localS3, "read_object", Map.of("bucket", "bucket", "key", "binary"));
+    assertEquals("base64", read.at("/structuredContent/encoding").asString(), read.toString());
+    assertEquals(contentType, read.at("/structuredContent/contentType").asString());
+    assertEquals(data, read.at("/content/1/resource/blob").asString());
+
+    JsonNode resource = rpc(localS3, "resources/read", Map.of("uri", "s3://bucket/binary"));
+    assertEquals(data, resource.at("/result/contents/0/blob").asString(), resource.toString());
+    assertTrue(resource.at("/result/contents/0/text").isMissingNode(), resource.toString());
   }
 
   @Test

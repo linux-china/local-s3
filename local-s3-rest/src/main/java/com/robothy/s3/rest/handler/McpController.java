@@ -114,6 +114,12 @@ class McpController implements RouterHttpRequestHandler {
 
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
+  /**
+   * The formats that are text although their type isn't {@code text/*}, as a subtype or its {@code +suffix}.
+   */
+  private static final Set<String> TEXT_FORMATS = Set.of("json", "ndjson", "jsonl", "jsonlines", "json-seq", "json5",
+      "xml", "yaml", "csv", "javascript", "markdown", "toml", "sql");
+
   private static final int MAX_READ_BYTES = 4 * 1024 * 1024;
 
   private static final int DEFAULT_LIST_KEYS = 100;
@@ -147,7 +153,7 @@ class McpController implements RouterHttpRequestHandler {
               "continuation_token", string("The nextContinuationToken of the previous page.")),
           List.of("bucket"), readOnly()),
       tool("read_object", "Read an object",
-          "Read the content of an object: as text if it is text, otherwise base64-encoded. At most max_bytes are "
+          "Read the content of an object: as text if it is UTF-8 text, otherwise base64-encoded. At most max_bytes are "
               + "returned; a larger object is truncated, and the rest is read with range.",
           properties(
               "bucket", string("The bucket."),
@@ -444,6 +450,10 @@ class McpController implements RouterHttpRequestHandler {
           : ordered("type", "resource", "resource", ordered(
               "uri", uri(bucket, key), "mimeType", object.contentType(), "blob", data)));
     }
+    if (object.skipped() > 0) {
+      content.add(text("[Bytes " + (object.start() - object.skipped()) + "-" + (object.start() - 1)
+          + " were left out: the range starts within a character.]"));
+    }
     if (object.truncated()) {
       content.add(text("[Truncated: bytes " + object.start() + "-" + object.end() + " of " + object.size()
           + " were returned. Read the rest with range 'bytes=" + (object.end() + 1) + "-'.]"));
@@ -714,22 +724,38 @@ class McpController implements RouterHttpRequestHandler {
       throw new UncheckedIOException("Failed to read " + key + ".", e);
     }
     if (length == 0) {
-      return new ObjectContent(bytes, contentType, size, 0, -1, false, true, object.getEtag(),
+      return new ObjectContent(bytes, contentType, size, 0, -1, 0, false, true, object.getEtag(),
           object.getVersionId());
     }
-    boolean truncated = bytes.length < length;
-    int textLength = truncated ? completeUtf8Length(bytes) : bytes.length;
-    boolean text = isText(contentType, bytes, textLength);
-    if (text && textLength < bytes.length) {
-      bytes = Arrays.copyOf(bytes, textLength);
+    // A part of a text may begin and end within a character, which doesn't make it binary.
+    int from = start > 0 ? cutCharacterLength(bytes) : 0;
+    int to = start + bytes.length < size ? completeUtf8Length(bytes) : bytes.length;
+    boolean text = from < to && isTextType(contentType) && isUtf8Text(bytes, from, to);
+    if (!text) {
+      from = 0;
+      to = bytes.length;
+    } else if (to - from < bytes.length) {
+      bytes = Arrays.copyOfRange(bytes, from, to);
     }
-    return new ObjectContent(bytes, contentType, size, start, start + bytes.length - 1, truncated, text,
+    return new ObjectContent(bytes, contentType, size, start + from, start + to - 1, from, to < length, text,
         object.getEtag(), object.getVersionId());
   }
 
   /**
-   * The length of {@code bytes} without a UTF-8 sequence cut off at the end, so that a read stopped at
-   * {@code max_bytes} doesn't end in {@code U+FFFD}; the rest of the character starts the next range.
+   * How many bytes at the start of {@code bytes} continue a UTF-8 sequence that began before them, at most the three
+   * that one can have.
+   */
+  private static int cutCharacterLength(byte[] bytes) {
+    int length = 0;
+    while (length < Math.min(3, bytes.length) && (bytes[length] & 0xC0) == 0x80) {
+      length++;
+    }
+    return length;
+  }
+
+  /**
+   * The length of {@code bytes} without a UTF-8 sequence cut off at the end, so that the rest of the character starts
+   * the next range.
    */
   private static int completeUtf8Length(byte[] bytes) {
     for (int i = bytes.length - 1; i >= Math.max(0, bytes.length - 4); i--) {
@@ -767,21 +793,29 @@ class McpController implements RouterHttpRequestHandler {
   }
 
   /**
-   * Whether content is handed to the model as text: content of a text type, or, of a type that says nothing, e.g.
-   * {@code application/octet-stream}, valid UTF-8 without a NUL byte, which no text has. Decoding anything else
-   * would replace bytes with {@code U+FFFD}, and the agent couldn't tell its content was changed.
+   * Whether content of a type may be handed to the model as text, see {@code docs/deployment.md#text-or-base64}. The
+   * format is compared as a whole: the type of an Office document has "xml" in its name, but is a ZIP file.
    */
-  private static boolean isText(String contentType, byte[] bytes, int length) {
-    String type = contentType.toLowerCase(Locale.ROOT);
-    if (type.startsWith("text/") || type.contains("json") || type.contains("xml") || type.contains("yaml")
-        || type.contains("csv") || type.contains("javascript") || type.contains("markdown")
-        || type.contains("toml") || type.contains("sql")) {
+  private static boolean isTextType(String contentType) {
+    int parameters = contentType.indexOf(';');
+    String type = (parameters < 0 ? contentType : contentType.substring(0, parameters)).trim()
+        .toLowerCase(Locale.ROOT);
+    if (type.startsWith("text/") || type.equals("application/octet-stream")) {
       return true;
     }
-    if (!type.startsWith("application/octet-stream")) {
-      return false;
-    }
-    for (int i = 0; i < length; i++) {
+    String subtype = type.substring(type.indexOf('/') + 1);
+    // The suffix of e.g. "atom+xml", or else the whole subtype.
+    String format = subtype.substring(subtype.lastIndexOf('+') + 1);
+    return TEXT_FORMATS.contains(format.startsWith("x-") ? format.substring("x-".length()) : format);
+  }
+
+  /**
+   * Whether the bytes are UTF-8 without a NUL byte, which no text has. The type alone doesn't tell: text may be in
+   * another encoding or compressed. Decoding it anyway would replace bytes with {@code U+FFFD}, and the agent
+   * couldn't tell its content was changed.
+   */
+  private static boolean isUtf8Text(byte[] bytes, int from, int to) {
+    for (int i = from; i < to; i++) {
       if (bytes[i] == 0) {
         return false;
       }
@@ -790,7 +824,7 @@ class McpController implements RouterHttpRequestHandler {
       StandardCharsets.UTF_8.newDecoder()
           .onMalformedInput(CodingErrorAction.REPORT)
           .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(bytes, 0, length));
+          .decode(ByteBuffer.wrap(bytes, from, to - from));
       return true;
     } catch (CharacterCodingException _) {
       return false;
@@ -1005,11 +1039,12 @@ class McpController implements RouterHttpRequestHandler {
    * What a read returns.
    *
    * @param start the first byte returned; {@code end} is the last one, inclusive, and {@code -1} for an empty object.
+   * @param skipped how many bytes before {@code start} were asked for but left out, as the end of a cut character.
    * @param truncated whether the read stopped before the end of the range it was asked for.
    * @param text whether the content is handed out as text rather than base64.
    */
-  private record ObjectContent(byte[] bytes, String contentType, long size, long start, long end, boolean truncated,
-                               boolean text, @Nullable String etag, @Nullable String versionId) {
+  private record ObjectContent(byte[] bytes, String contentType, long size, long start, long end, int skipped,
+                               boolean truncated, boolean text, @Nullable String etag, @Nullable String versionId) {
   }
 
 }

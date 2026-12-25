@@ -531,6 +531,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   were `CreateMultipartUpload` of such a key, which created the upload nevertheless, and a `GET` of one that doesn't
   exist; a key with `U+FFFE` or `U+FFFF` was answered with a document that no parser reads. Such a character is answered
   as `U+FFFD` now; see [keys with control characters](docs/semantics.md#keys-with-control-characters).
++ **The MCP server no longer corrupts an Office document or text that isn't UTF-8.** `read_object` and `resources/read`
+  took a type with e.g. `xml` in its name for text, which every type of an `.xlsx`, `.docx` or `.pptx` has, and decoded
+  content of a text type as UTF-8 whatever its encoding, so an agent got `U+FFFD` in the place of bytes without a sign
+  of it. Such content is returned as base64 now, and text no longer begins or ends with half a character where `range`
+  cut it; see [text or base64](docs/deployment.md#text-or-base64).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a

@@ -752,7 +752,7 @@ claude mcp add --transport http locals3 http://localhost:29090/_mcp \
 |---|---|---|
 | `list_buckets` | | The buckets, with their creation date and region. |
 | `list_objects` | `bucket`, `prefix`, `delimiter` (`/` by default, `""` for none), `max_keys` (100 by default, up to 1000), `continuation_token` | A page of the objects under a prefix, and the folders below it as `commonPrefixes`, like `ListObjectsV2`. |
-| `read_object` | `bucket`, `key`, `range` (e.g. `bytes=0-1023`, `bytes=4096-`, `bytes=-512`), `max_bytes` (256 KiB by default, up to 4 MiB), `version_id` | The content of an object: text as text, an image as image content, anything else as a base64 blob. Content whose type says nothing (`application/octet-stream`, or none, and an extension that doesn't name one) is text only when it is valid UTF-8 without a NUL byte. A read that stops at `max_bytes` says so and names the range of the rest; text stops before a UTF-8 character it would cut, which starts the rest. The size, ETag and version are those of the content returned. |
+| `read_object` | `bucket`, `key`, `range` (e.g. `bytes=0-1023`, `bytes=4096-`, `bytes=-512`), `max_bytes` (256 KiB by default, up to 4 MiB), `version_id` | The content of an object: text as text, an image as image content, anything else as a base64 blob; see [text or base64](#text-or-base64). A read that stops at `max_bytes` says so and names the range of the rest. The size, ETag and version are those of the content returned. |
 | `put_object` | `bucket`, `key`, `content`, `encoding` (`utf-8` or `base64`), `content_type` | Store an object, with the content type of its extension unless one is given. |
 | `presign` | `bucket`, `key`, `method` (`GET` or `PUT`), `expires_in` (3600 seconds by default, up to 7 days) | A presigned URL of the object, on the host the agent reached the service at, like `Share` of the console. A service without credentials answers the plain URL, which doesn't expire. |
 | `delete_object` | `bucket`, `key`, `version_id` | Delete an object, or put a delete marker in a versioned bucket, like `DeleteObject`. |
@@ -764,8 +764,8 @@ e.g. `NoSuchKey: ...`, so the model reads it and corrects its call.
 
 The objects are also **resources**: `resources/list` lists the objects of every bucket, 100 at a time with a cursor,
 as `s3://<bucket>/<key>` with the key percent-encoded, `resources/templates/list` answers the template
-`s3://{bucket}/{key}`, and `resources/read` reads up to 4 MiB of one, as text or as a base64 blob. An unknown object is
-answered with the error `-32002`.
+`s3://{bucket}/{key}`, and `resources/read` reads up to 4 MiB of one, as [text or as a base64 blob](#text-or-base64). An
+unknown object is answered with the error `-32002`.
 
 The MCP server is guarded like the console, rather than by a signature, which an agent can't make: a service with
 credentials wants `Authorization: Bearer <secret access key>`, or HTTP Basic authentication with the access key ID and
@@ -779,6 +779,23 @@ The tools change the data through the same services as the S3 API, so a write re
 [change listeners](embedding.md#listen-to-bucket-and-object-changes) like any other. Its requests are recorded in the
 statistics as the operation `Mcp`. Like `/_admin/ui`, `/_mcp` is a path of the service rather than of a bucket
 named `_mcp` while the server is on. S3 Vectors aren't served through MCP yet.
+
+### Text or base64
+
+`read_object` and `resources/read` return content as text only when nothing is lost by it, i.e. when both of these hold:
+
++ Its type is a text type, or says nothing. A text type is `text/*`, or one whose subtype, without an `x-` prefix, or
+  whose `+suffix` is JSON (also `ndjson`, `jsonl`, `jsonlines`, `json-seq` and `json5`), XML, YAML, CSV, JavaScript,
+  Markdown, TOML or SQL, e.g. `application/x-ndjson` or `image/svg+xml`. A type that says nothing is
+  `application/octet-stream`, or none, with an extension that doesn't name one. The type of an Office document, e.g.
+  `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, is neither.
++ The bytes returned are valid UTF-8 without a NUL byte. Text in another encoding, e.g. `text/plain; charset=gbk`, and
+  compressed text are returned as base64, with their content type. The `charset` itself isn't looked at, so a text of a
+  character or two whose bytes happen to be valid UTF-8 as well, e.g. `一` in GBK, is still returned as UTF-8 text.
+
+Where `range` or `max_bytes` cuts a UTF-8 character, text leaves the character out: it stops before one cut at the end,
+which starts the rest, and says which bytes of one cut at the start it left out. The `range` of the result is that of
+the bytes returned.
 
 ## Admin endpoints
 
