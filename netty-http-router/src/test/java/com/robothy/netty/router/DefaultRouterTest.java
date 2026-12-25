@@ -612,6 +612,41 @@ class DefaultRouterTest {
     }
   }
 
+  /**
+   * A class loader closes the jar files that it took from the JVM-wide cache of {@code JarURLConnection}. On Windows,
+   * the tests that serve a jar of a {@code @TempDir} also fail if the cache keeps it open.
+   */
+  @Test
+  void classpathResourceInJarIsNotSharedThroughCache(@TempDir Path directory) throws Exception {
+    byte[] content = new byte[200 * 1024];
+    new Random(3).nextBytes(content);
+    Path jar = directory.resolve("static.jar");
+    try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+      out.putNextEntry(new JarEntry("cache-static/data.bin"));
+      out.write(content);
+      out.closeEntry();
+    }
+    URL[] urls = {jar.toUri().toURL()};
+    Thread thread = Thread.currentThread();
+    ClassLoader contextClassLoader = thread.getContextClassLoader();
+    try (URLClassLoader classLoader = new URLClassLoader(urls, null)) {
+      thread.setContextClassLoader(classLoader);
+      Router router = new DefaultRouter().staticResource("classpath:cache-static");
+      thread.setContextClassLoader(contextClassLoader);
+      RouterHttpRequest request = getRequest("/data.bin");
+      RouterHttpResponse response = new RouterHttpResponse();
+      router.match(request).handle(request, response);
+
+      // Closed while the response is still to be sent.
+      try (URLClassLoader other = new URLClassLoader(urls, null)) {
+        other.getResourceAsStream("cache-static/data.bin").close();
+      }
+      assertArrayEquals(content, readBody(response));
+    } finally {
+      thread.setContextClassLoader(contextClassLoader);
+    }
+  }
+
   @Test
   void directoryIndex(@TempDir Path directory) throws Exception {
     Files.createDirectories(directory.resolve("docs/empty"));

@@ -733,6 +733,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + `max-keys`, opaque continuation tokens, `x-amz-version-id: null`, and `Last-Modified` and `ETag` headers behave like
   Amazon S3.
 + Reading an object on Windows no longer holds a lock that prevents deleting it.
++ `netty-http-router` no longer keeps the jar file of a `classpath:` static resource open after its class loader is
+  closed, which prevented deleting the jar on Windows, and a response no longer fails halfway when another class loader
+  of the same jar is closed.
 + **`LocalS3Container` lets Docker allocate the host port**, rather than picking a free one itself and binding it as a
   fixed port. Between opening a `ServerSocket(0)` to find the port and the container binding it, any other process
   could take it, so test classes running at the same time failed now and then with `port is already allocated`. The

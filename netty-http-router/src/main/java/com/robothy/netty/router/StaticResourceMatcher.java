@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -254,7 +255,7 @@ abstract class StaticResourceMatcher {
           }
           return;
         }
-        URLConnection connection = url.openConnection();
+        URLConnection connection = open(url);
         InputStream in = connection.getInputStream();
         try {
           long contentLength = connection.getContentLengthLong();
@@ -278,6 +279,17 @@ abstract class StaticResourceMatcher {
     }
 
     /**
+     * Open a connection with a jar file of its own, which its user closes. The JVM-wide cache of jar files would keep
+     * the jar open after its class loader is closed, so that Windows can't delete it, and any other user of the cache
+     * may close the jar while a response is sent from it.
+     */
+    private static URLConnection open(URL url) throws IOException {
+      URLConnection connection = url.openConnection();
+      connection.setUseCaches(false);
+      return connection;
+    }
+
+    /**
      * The length and the modification time of a resource without reading it.
      *
      * @return the length, or {@code -1} if it is unknown; and the modification time in milliseconds, or {@code 0} if
@@ -292,12 +304,13 @@ abstract class StaticResourceMatcher {
           return new long[] {-1, 0};
         }
       }
-      URLConnection connection = url.openConnection();
+      URLConnection connection = open(url);
       if (connection instanceof JarURLConnection jarConnection) {
-        // The jar file is shared by the connections, so there is nothing to close. The time of the entry rather than
-        // the one of the connection, which is of the jar file.
-        JarEntry entry = jarConnection.getJarEntry();
-        return new long[] {entry.getSize(), Math.max(entry.getTime(), 0)};
+        // The time of the entry rather than the one of the connection, which is of the jar file.
+        try (JarFile _ = jarConnection.getJarFile()) {
+          JarEntry entry = jarConnection.getJarEntry();
+          return new long[] {entry.getSize(), Math.max(entry.getTime(), 0)};
+        }
       }
       // Other connections may open the resource to get its length, which is closed unread.
       try (InputStream ignored = connection.getInputStream()) {
@@ -313,9 +326,11 @@ abstract class StaticResourceMatcher {
         if ("file".equals(url.getProtocol())) {
           return Files.isRegularFile(Path.of(url.toURI()));
         }
-        if (url.openConnection() instanceof JarURLConnection connection) {
-          JarEntry entry = connection.getJarEntry();
-          return entry != null && !entry.isDirectory();
+        if (open(url) instanceof JarURLConnection connection) {
+          try (JarFile _ = connection.getJarFile()) {
+            JarEntry entry = connection.getJarEntry();
+            return entry != null && !entry.isDirectory();
+          }
         }
         return !url.getPath().endsWith("/");
       } catch (IOException | URISyntaxException | IllegalArgumentException _) {
