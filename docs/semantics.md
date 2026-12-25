@@ -366,7 +366,9 @@ that version reports `null`.
   `null` marker names is gone, every version left of its key is listed, so that none is skipped. An empty marker is no
   marker. A `version-id-marker` that is neither `null` nor a version ID that LocalS3 could have given, e.g. one from
   another S3 implementation, answers `400 InvalidArgument`, like Amazon S3, rather than skipping the versions of its
-  key. A page is truncated only if something is left after it.
+  key. A page is truncated only if something is left after it. `IsLatest` tells the current version at the time of the
+  request, also on a page that starts within a key: once the versions of the previous page are deleted, the first one
+  left is the latest.
 + Noncurrent versions and delete markers are never removed by themselves: a `NoncurrentVersionExpiration` or
   `Expiration` rule removes them when a test [applies the lifecycle rules](#lifecycle-configuration).
 

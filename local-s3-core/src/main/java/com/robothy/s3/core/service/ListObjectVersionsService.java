@@ -59,9 +59,13 @@ public interface ListObjectVersionsService extends LocalS3MetadataApplicable {
           if (Objects.nonNull(startVersionId) && (Objects.isNull(prefix) || startKey.startsWith(prefix))) {
             Optional<ObjectMetadata> objectMetadata = bucketMetadata.getObjectMetadata(startKey);
             if (objectMetadata.isPresent()) {
-              fetchedOfKeyMarker = fetchVersions(versionItems, commonPrefixes, startKey,
-                  versionsAfter(objectMetadata.get(), startVersionId), false, maxKeys,
-                  objectMetadata.get().getVirtualVersion().orElse(null));
+              NavigableMap<String, VersionedObjectMetadata> versions =
+                  versionsAfter(objectMetadata.get(), startVersionId);
+              // The versions up to the marker may have been deleted since the previous page.
+              boolean startsWithLatest = !versions.isEmpty()
+                  && versions.firstKey().equals(objectMetadata.get().getLatestVersion());
+              fetchedOfKeyMarker = fetchVersions(versionItems, commonPrefixes, startKey, versions, startsWithLatest,
+                  maxKeys, objectMetadata.get().getVirtualVersion().orElse(null));
             }
           }
         } else { // The keyMarker has a common prefix, which the previous page listed.

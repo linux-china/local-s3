@@ -11,6 +11,7 @@ import com.robothy.s3.datatypes.response.ObjectVersion;
 import com.robothy.s3.datatypes.response.VersionItem;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -318,6 +319,70 @@ class ListObjectVersionsServiceTest extends LocalS3ServiceTestBase {
     ListObjectVersionsAns second = objectService.listObjectVersions(bucket, null,
         first.getNextKeyMarker().orElseThrow(), 1, null, first.getNextVersionIdMarker().orElseThrow());
     assertEquals(older, ((ObjectVersion) second.getVersions().get(0)).versionId());
+    assertEquals(List.of(true), latest(second));
+
+    // So does a client that builds the marker from the version it listed.
+    ListObjectVersionsAns byNull = objectService.listObjectVersions(bucket, null, "a", 1, null, "null");
+    assertEquals(List.of(older), versionIds(byNull));
+    assertEquals(List.of(true), latest(byNull));
+  }
+
+  @ParameterizedTest
+  @MethodSource("localS3Services")
+  void firstVersionLeftOfTheKeyMarkerIsTheLatest(BucketService bucketService, ObjectService objectService) {
+    String bucket = "versioned-bucket";
+    bucketService.createBucket(bucket);
+    bucketService.setVersioningEnabled(bucket, true);
+    put(objectService, bucket, "a");
+    objectService.deleteObject(bucket, "a"); // a delete marker, which becomes the latest in turn
+    put(objectService, bucket, "a");
+    put(objectService, bucket, "a");
+
+    ListObjectVersionsAns page = objectService.listObjectVersions(bucket, null, null, 1, null, null);
+    assertEquals(List.of(true), latest(page));
+    for (int left = 3; left > 0; left--) {
+      String keyMarker = page.getNextKeyMarker().orElseThrow();
+      String versionIdMarker = page.getNextVersionIdMarker().orElseThrow();
+      // While the version of the previous page exists, none of the versions after it is the latest.
+      assertEquals(Collections.nCopies(left, false),
+          latest(objectService.listObjectVersions(bucket, null, keyMarker, 100, null, versionIdMarker)));
+
+      objectService.deleteObject(bucket, "a", versionIds(page).getFirst());
+      ListObjectVersionsAns rest = objectService.listObjectVersions(bucket, null, keyMarker, 100, null,
+          versionIdMarker);
+      assertEquals(left, rest.getVersions().size());
+      assertEquals(objectService.listObjectVersions(bucket, null, null, 100, null, null).getVersions(),
+          rest.getVersions(), "the same as a listing from the start");
+      page = objectService.listObjectVersions(bucket, null, keyMarker, 1, null, versionIdMarker);
+      assertEquals(List.of(true), latest(page));
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("localS3Services")
+  void versionPutBetweenPagesIsTheLatest(BucketService bucketService, ObjectService objectService) {
+    String bucket = "versioned-bucket";
+    bucketService.createBucket(bucket);
+    bucketService.setVersioningEnabled(bucket, true);
+    put(objectService, bucket, "a");
+    put(objectService, bucket, "a");
+
+    ListObjectVersionsAns first = objectService.listObjectVersions(bucket, null, null, 1, null, null);
+    objectService.deleteObject(bucket, "a", versionIds(first).getFirst());
+    put(objectService, bucket, "a");
+
+    // The new version has its place before the marker, so this listing doesn't show it.
+    assertEquals(List.of(false), latest(objectService.listObjectVersions(bucket, null, "a", 100, null,
+        first.getNextVersionIdMarker().orElseThrow())));
+  }
+
+  private static List<Boolean> latest(ListObjectVersionsAns ans) {
+    return ans.getVersions().stream()
+        .map(item -> switch (item) {
+          case ObjectVersion version -> version.latest();
+          case DeleteMarkerEntry deleteMarker -> deleteMarker.latest();
+        })
+        .toList();
   }
 
   @ParameterizedTest

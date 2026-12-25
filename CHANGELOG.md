@@ -540,6 +540,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   taken for `/`, so a `DELETE` of the object `/` **deleted the bucket** if it was empty, a `GET` listed it and a `PUT`
   was a `CreateBucket`; so were those of a key of `/` and spaces. Path-style requests were not affected; see
   [request validation](docs/semantics.md#request-validation).
++ **`ListObjectVersions` tells the latest version on every page.** A page that started within a key answered
+  `IsLatest` `false` for all of its versions, also when the versions of the previous page had been deleted and the first
+  one left was the latest; see [versioning](docs/semantics.md#versioning).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a
