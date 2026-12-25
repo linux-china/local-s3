@@ -1,0 +1,2 @@
+# The tests compare the bytes of these files, which Git for Windows would check out with CRLF line endings.
+**/src/test/resources/** -text

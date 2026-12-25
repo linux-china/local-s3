@@ -57,10 +57,13 @@ class InMemoryLocalS3VectorsManagerTest {
 
   @Test
   void neverChangesTheDataPath() {
-    S3VectorsService persistent = LocalS3VectorsManager.createFileSystem(dataPath).s3VectorsService();
+    LocalS3VectorsManager persistentManager = LocalS3VectorsManager.createFileSystem(dataPath);
+    S3VectorsService persistent = persistentManager.s3VectorsService();
     persistent.createVectorBucket(BUCKET, null);
     persistent.createIndex(BUCKET, INDEX, VectorDataType.FLOAT32, 2, DistanceMetric.EUCLIDEAN, null);
     persistent.putVectors(BUCKET, INDEX, List.of(vector("a", 1.0f, 0.0f), vector("b", 0.0f, 1.0f)));
+    // An open store locks its file, and Windows refuses to read a locked file, so the snapshots would fail.
+    persistentManager.close();
     Map<String, byte[]> before = snapshot(dataPath);
 
     S3VectorsService inMemory = LocalS3VectorsManager.createInMemory(dataPath).s3VectorsService();
