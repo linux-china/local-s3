@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.robothy.s3.core.storage.CompositeInputStream;
 import com.robothy.s3.core.storage.ContentRetention;
 import com.robothy.s3.core.storage.Storage;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.FileRegion;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.DefaultHttpRequest;
 import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.HttpChunkedInput;
@@ -17,9 +19,11 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http.LastHttpContent;
 import io.netty.handler.stream.ChunkedStream;
 import io.netty.handler.stream.ChunkedWriteHandler;
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -48,7 +52,16 @@ class IdleConnectionHandlerTest {
   }
 
   private static void receiveRequest(EmbeddedChannel channel) {
-    channel.writeInbound(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/bucket/key"));
+    receiveRequestHead(channel);
+    channel.writeInbound(LastHttpContent.EMPTY_LAST_CONTENT);
+  }
+
+  private static void receiveRequestHead(EmbeddedChannel channel) {
+    channel.writeInbound(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.PUT, "/bucket/key"));
+  }
+
+  private static void receiveContent(EmbeddedChannel channel) {
+    channel.writeInbound(new DefaultHttpContent(Unpooled.copiedBuffer("part", StandardCharsets.US_ASCII)));
   }
 
   @Test
@@ -64,6 +77,56 @@ class IdleConnectionHandlerTest {
   void keepsConnectionWithRequestInFlightOpen() {
     EmbeddedChannel channel = newChannel();
     receiveRequest(channel);
+
+    idle(channel);
+    assertTrue(channel.isOpen());
+
+    channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+    idle(channel);
+    assertFalse(channel.isOpen());
+    channel.finishAndReleaseAll();
+  }
+
+  @Test
+  void closesConnectionWhoseClientStoppedInTheMiddleOfABody() {
+    EmbeddedChannel channel = newChannel();
+    receiveRequestHead(channel);
+    receiveContent(channel);
+    assertTrue(channel.isOpen());
+
+    idle(channel);
+
+    assertFalse(channel.isOpen());
+    channel.finishAndReleaseAll();
+  }
+
+  /**
+   * The server doesn't read while a body waits for the disk, so nothing arrives however fast the client sends.
+   */
+  @Test
+  void keepsConnectionOpenWhileTheServerDoesNotReadTheBody() {
+    EmbeddedChannel channel = newChannel();
+    receiveRequestHead(channel);
+    channel.config().setAutoRead(false);
+    receiveContent(channel);
+
+    idle(channel);
+    assertTrue(channel.isOpen());
+
+    // The client only gets the timeout from here on.
+    channel.config().setAutoRead(true);
+    idle(channel);
+    assertTrue(channel.isOpen());
+    idle(channel);
+    assertFalse(channel.isOpen());
+    channel.finishAndReleaseAll();
+  }
+
+  @Test
+  void keepsConnectionOpenWhileARequestBeforeTheIncompleteOneIsHandled() {
+    EmbeddedChannel channel = newChannel();
+    receiveRequest(channel);
+    receiveRequestHead(channel);
 
     idle(channel);
     assertTrue(channel.isOpen());

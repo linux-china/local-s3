@@ -81,7 +81,8 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
   UTF-8 encodings of the names, without their `x-amz-meta-` prefix, and of the values summed: the
   [limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingMetadata.html) of Amazon S3. Otherwise
   `PutObject`, `CopyObject`, `CreateMultipartUpload`, `POST Object` and `RenameObject` fail with `400 KeyTooLongError`
-  or `400 MetadataTooLarge`. The key of a browser form upload is checked once `${filename}` is replaced. Objects of an
+  or `400 MetadataTooLarge`. An `x-amz-meta-` header without a name after the prefix answers `400 InvalidArgument`; a
+  `CopyObject` that copies the metadata of its source ignores the header. The key of a browser form upload is checked once `${filename}` is replaced. Objects of an
   existing data path stay readable whatever their keys and metadata. `ObjectLimitsIntegrationTest` checks these answers,
   and runs the same scenarios against Amazon S3 with `./gradlew :local-s3-integration-test:realS3Test`.
 + **An object key is stored exactly as the request names it**, like Amazon S3 does: a key may start with `/`, and `/a`
@@ -95,6 +96,11 @@ like Amazon S3. They're dropped when a re-creation of a bucket in us-east-1 answ
 + A request body is limited to 5 GiB by default (`netty(netty -> netty.maxRequestBodySize(...))`), and its header
   section to 16 KiB (`maxRequestHeaderSize`). A body whose declared `Content-Length` is already too large is rejected with
   `EntityTooLarge` before `100 Continue` is sent, so the client never uploads it.
++ A connection on which nothing is read or written for 120 seconds is closed
+  (`netty(netty -> netty.idleConnectionTimeoutSeconds(...))`, `0` for never), unless a request is being handled or its
+  response sent. That includes a connection whose client stopped **in the middle of a request body**, e.g. because it
+  lost its network: it is closed without an answer, and what was received of the body is discarded. The time that
+  LocalS3 itself doesn't read, e.g. while a slow disk catches up with the body, isn't held against the client.
 + The limit applies to the **decoded content of an `aws-chunked` body**, i.e. its `x-amz-decoded-content-length`, not
   to the bytes on the wire, which also carry the chunk sizes, chunk signatures and trailer: an AWS SDK uploading over
   plain HTTP sends `aws-chunked` bodies, and may upload an object exactly as large as the limit. The encoded body may
@@ -339,7 +345,7 @@ that version reports `null`.
   another S3 implementation, answers `400 InvalidArgument`, like Amazon S3, rather than skipping the versions of its
   key. A page is truncated only if something is left after it.
 + Noncurrent versions and delete markers are never removed by themselves: a `NoncurrentVersionExpiration` or
-  `ExpiredObjectDeleteMarker` rule removes them when a test [applies the lifecycle rules](#lifecycle-configuration).
+  `Expiration` rule removes them when a test [applies the lifecycle rules](#lifecycle-configuration).
 
 ## Default checksums
 
@@ -363,7 +369,8 @@ entirely, like Amazon S3. Its `ETag` is unquoted, unlike every other answer, and
 stored without one. `ObjectParts` is answered for an object uploaded in parts, paged by `x-amz-max-parts` (at most, and
 by default, 1000) and `x-amz-part-number-marker`; a part carries its checksum if it is of the algorithm of the object.
 Either of the two headers that isn't a non-negative number answers `400 InvalidArgument`, even if the answer has no
-`ObjectParts`.
+`ObjectParts`, and so does a request without `x-amz-object-attributes`, or with an attribute that doesn't exist. It is
+`?attributes` that names the operation: without it, a `GET` with the header is a `GetObject`, which ignores the header.
 
 ## Copies
 
@@ -470,7 +477,8 @@ of its parts, followed by `-<number of parts>`. Before 2.5 LocalS3 answered the 
   [conditions](#conditional-requests) and `x-amz-mp-object-size` are checked as described above; an upload that fails
   any of them is kept with its parts, so it can be completed again or aborted.
 + A `<Part>` **without an `ETag`** is accepted, and stands for the part last uploaded under its number. Amazon S3 answers
-  such a request with `400 MalformedXML`, so a client that forgets the entity tags only fails there.
+  such a request with `400 MalformedXML`, so a client that forgets the entity tags only fails there. A `<Part>`
+  without a `PartNumber` answers `400 MalformedXML` here too.
 + The parts aren't concatenated: the object references the stored parts, so completing an upload neither copies its
   content nor takes its space twice. The parts that the request doesn't name are deleted.
 + An upload created with a checksum algorithm gives the object a checksum of that algorithm and type: a `COMPOSITE`
@@ -844,7 +852,8 @@ The enabled rules are applied the way Amazon S3 applies them:
 |---|---|
 | `Expiration` with `Days` or `Date` | The current version of an object that the filter selects expires: it is deleted in a bucket whose versioning was never enabled (`OBJECT_EXPIRED`), and gets a delete marker in a versioned bucket (`DELETE_MARKER_CREATED`). |
 | `NoncurrentVersionExpiration` | The versions and delete markers that have been noncurrent for `NoncurrentDays` are deleted, keeping the `NewerNoncurrentVersions` most recent noncurrent ones (`NONCURRENT_VERSION_EXPIRED`). A version that [Object Lock](#object-lock) protects is kept. |
-| `Expiration` with `ExpiredObjectDeleteMarker` | A delete marker that is the only version left of its object is removed (`EXPIRED_DELETE_MARKER_REMOVED`). |
+| `Expiration` with `ExpiredObjectDeleteMarker` | A delete marker that is the only version left of its object is removed (`EXPIRED_DELETE_MARKER_REMOVED`), whatever its age. |
+| `Expiration` with `Days` or `Date`, for a delete marker | A delete marker that is the only version left of its object is removed as well (`EXPIRED_DELETE_MARKER_REMOVED`), once the marker itself is `Days` old or the `Date` has passed. |
 | `AbortIncompleteMultipartUpload` | The uploads of the keys that the prefix selects, created `DaysAfterInitiation` ago, are aborted (`MULTIPART_UPLOAD_ABORTED`). |
 | `Transition`, `NoncurrentVersionTransition` | Nothing: LocalS3 has one storage class. |
 
@@ -853,6 +862,12 @@ with the legacy `Prefix` outside a `Filter` selects by it. A number of days coun
 time a version became noncurrent, i.e. the creation of the next version, or the creation of the upload, and is rounded
 up to the next midnight UTC, like Amazon S3 does. The changes are published with the operation `LifecycleExpiration`,
 see [change events](#change-events).
+
+A delete marker has no tags and a size of 0, so a rule with `Days` or `Date` whose filter has a `Tag` or an
+`ObjectSizeGreaterThan` never removes one. Amazon S3 documents the removal for `Days`; that `Date` and the sizes work
+the same way hasn't been checked against it. The age of a marker counts from the time it was really created, even if a
+run at a time in the future created it: such a run may expire an object, delete the version that became noncurrent and
+remove the marker, all at once.
 
 An object that an enabled `Expiration` rule with `Days` or `Date` selects, by its key, tags and size, is answered
 with the header `x-amz-expiration` whether or not the configuration is applied, like on Amazon S3, e.g.
@@ -982,7 +997,9 @@ rename.
   without copying its content, and replaces the object the new key holds. `If-Match`, `If-None-Match`,
   `If-Modified-Since` and `If-Unmodified-Since` are evaluated against the destination, and the
   `x-amz-rename-source-if-*` headers against the source; either answers `412 PreconditionFailed`. The source is in the
-  same bucket, named as `/bucket/key` or as the key alone. `x-amz-client-token` is accepted and ignored.
+  same bucket, named as `/bucket/key` or as the key alone. `x-amz-client-token` is accepted and ignored. The object
+  keeps everything it was stored with, including having no encryption in a bucket that got a
+  [default encryption](#server-side-encryption-with-s3-managed-and-kms-keys-sse-s3-sse-kms) since.
 
 ## S3 Express One Zone directory buckets
 
@@ -1027,9 +1044,11 @@ read**: there is no ciphertext to be strong, no key to rotate, and no policy to 
   it, like Amazon S3 does. A key ID is only answered if the request named one: LocalS3 doesn't make up the ARN of an
   AWS managed key.
 + The parts of a multipart upload get the encryption of the upload. A copy gets the encryption that the `CopyObject`
-  request names, not the one of its source, and an append keeps the one of the object that it extends.
+  request names, not the one of its source, and an append keeps the one of the object that it extends, or none if that
+  object has none.
 + An object or an upload that is stored without the headers, and without an SSE-C key, gets the default encryption of
-  its bucket, the `ApplyServerSideEncryptionByDefault` of the first rule of `PutBucketEncryption`; a
+  its bucket at that time, for an upload the time it is created, not completed: the
+  `ApplyServerSideEncryptionByDefault` of the first rule of `PutBucketEncryption`; a
   `KMSMasterKeyID` and `BucketKeyEnabled` only count with a KMS algorithm. The configuration isn't validated when it is
   stored, and one that can't be read, or names an unknown algorithm, applies no encryption. A bucket without a
   configuration applies none either: LocalS3 doesn't answer `AES256` for every object like Amazon S3 does since

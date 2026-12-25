@@ -1,5 +1,6 @@
 package com.robothy.s3.test;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -208,6 +209,38 @@ class ServerSideEncryptionIntegrationTest {
     s3.putObject(b -> b.bucket(BUCKET).key("after.txt"), RequestBody.fromString("a"));
     assertNull(s3.headObject(b -> b.bucket(BUCKET).key("after.txt")).serverSideEncryption());
     assertEquals(KMS_KEY, s3.headObject(b -> b.bucket(BUCKET).key("default.txt")).ssekmsKeyId());
+  }
+
+  /**
+   * A rename, an append and the completion of an upload store a version too, but none of them stores a new object.
+   */
+  @Test
+  @LocalS3(buckets = BUCKET)
+  void aDefaultEncryptionLeavesWhatWasStoredBeforeItAlone(S3Client s3) {
+    s3.putObject(b -> b.bucket(BUCKET).key("old.txt"), RequestBody.fromString("a"));
+    s3.putObject(b -> b.bucket(BUCKET).key("log.txt"), RequestBody.fromString("a"));
+    String uploadId = s3.createMultipartUpload(b -> b.bucket(BUCKET).key("parts.bin")).uploadId();
+    String etag = s3.uploadPart(b -> b.bucket(BUCKET).key("parts.bin").uploadId(uploadId).partNumber(1),
+        RequestBody.fromString("part")).eTag();
+    s3.putBucketEncryption(b -> b.bucket(BUCKET).serverSideEncryptionConfiguration(c -> c.rules(r -> r
+        .applyServerSideEncryptionByDefault(d -> d.sseAlgorithm(ServerSideEncryption.AES256)))));
+
+    s3.renameObject(b -> b.bucket(BUCKET).key("new.txt").renameSource(BUCKET + "/old.txt"));
+    PutObjectResponse append = s3.putObject(b -> b.bucket(BUCKET).key("log.txt").writeOffsetBytes(1L),
+        RequestBody.fromString("b"));
+    CompleteMultipartUploadResponse complete = s3.completeMultipartUpload(b -> b.bucket(BUCKET).key("parts.bin")
+        .uploadId(uploadId).multipartUpload(m -> m.parts(p -> p.partNumber(1).eTag(etag))));
+    assertAll(
+        () -> assertNull(s3.headObject(b -> b.bucket(BUCKET).key("new.txt")).serverSideEncryption(), "Renamed."),
+        () -> assertNull(append.serverSideEncryption(), "Appended to."),
+        () -> assertNull(s3.headObject(b -> b.bucket(BUCKET).key("log.txt")).serverSideEncryption(), "Appended to."),
+        () -> assertNull(complete.serverSideEncryption(), "Uploaded in parts."),
+        () -> assertNull(s3.headObject(b -> b.bucket(BUCKET).key("parts.bin")).serverSideEncryption(),
+            "Uploaded in parts."));
+
+    // An append that creates its object stores a new one.
+    assertEquals(ServerSideEncryption.AES256, s3.putObject(b -> b.bucket(BUCKET).key("new-log.txt")
+        .writeOffsetBytes(0L), RequestBody.fromString("a")).serverSideEncryption());
   }
 
   @Test

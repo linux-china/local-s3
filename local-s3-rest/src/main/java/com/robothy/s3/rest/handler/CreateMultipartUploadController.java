@@ -24,6 +24,7 @@ import com.robothy.s3.rest.utils.RequestUtils;
 import com.robothy.s3.rest.utils.ResponseUtils;
 import com.robothy.s3.rest.utils.ServerSideEncryptionHeaders;
 import com.robothy.s3.rest.utils.SystemMetadataHeaders;
+import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import tools.jackson.dataformat.xml.XmlMapper;
 
@@ -42,7 +43,6 @@ class CreateMultipartUploadController implements RouterHttpRequestHandler {
   public void handle(RouterHttpRequest request, RouterHttpResponse response) throws Exception {
     String bucket = RequestAssertions.assertBucketNameProvided(request);
     String key = RequestAssertions.assertObjectKeyProvided(request);
-    String contentType = request.header("content-type").orElse("octet/stream");
     CheckSumAlgorithm checksumAlgorithm = ChecksumHeaders.algorithm(request, AmzHeaderNames.X_AMZ_CHECKSUM_ALGORITHM);
     ChecksumType checksumType = ChecksumHeaders.type(request);
     CustomerEncryption customerEncryption = CustomerEncryptionHeaders.fromRequest(request);
@@ -50,7 +50,7 @@ class CreateMultipartUploadController implements RouterHttpRequestHandler {
     CreateMultipartUploadAns ans = uploadService.initiateMultipartUpload(bucket, key, CreateMultipartUploadOptions.builder()
         .tagging(RequestUtils.extractTagging(request).orElse(null))
         .userMetadata(RequestUtils.extractUserMetadata(request))
-        .contentType(contentType)
+        .contentType(request.header(HttpHeaderNames.CONTENT_TYPE).orElse(null))
         .systemMetadata(SystemMetadataHeaders.fromRequest(request))
         .checksumAlgorithm(checksumAlgorithm)
         .checksumType(checksumType)

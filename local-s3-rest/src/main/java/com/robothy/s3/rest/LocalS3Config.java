@@ -51,7 +51,8 @@ import org.jspecify.annotations.Nullable;
  * @param requestBodyFileThreshold the size in bytes above which a request body is buffered in a file, not negative.
  * @param maxRequestHeaderSize the max size in bytes of the header section of a request, and the max length of its
  *     request line, positive.
- * @param idleConnectionTimeoutSeconds the seconds after which an idle connection is closed; {@code 0} for never.
+ * @param idleConnectionTimeoutSeconds the seconds after which an idle connection is closed, also one whose client
+ *     stopped in the middle of a request body; {@code 0} for never.
  * @param compositeMultipartEtags whether a completed multipart upload gets the entity tag of Amazon S3.
  * @param acceptChunkedUploads whether {@code PutObject} and {@code UploadPart} store a body sent with
  *     {@code Transfer-Encoding: chunked} and no {@code Content-Length}, rather than answer {@code 411

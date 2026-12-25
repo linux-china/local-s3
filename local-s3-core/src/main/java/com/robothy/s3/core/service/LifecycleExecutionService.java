@@ -131,11 +131,13 @@ public interface LifecycleExecutionService extends LocalS3MetadataApplicable, St
 
     object = expireNoncurrentVersions(bucket, key, object, rules, now, actions);
 
-    if (object.getVersionedObjectMap().size() == 1 && object.getLatest().isDeleted()) {
+    VersionedObjectMetadata marker = object.getLatest();
+    if (object.getVersionedObjectMap().size() == 1 && marker.isDeleted()) {
       // A configuration stored before tag filters were refused with ExpiredObjectDeleteMarker may still have one; a
       // delete marker has no tags, so such a rule never selects it.
       LifecycleRule removing = rules.stream()
-          .filter(rule -> rule.expiredObjectDeleteMarker() && rule.filter().tags().isEmpty())
+          .filter(rule -> (rule.expiredObjectDeleteMarker() && rule.filter().tags().isEmpty())
+              || (isCurrentVersionExpired(rule, marker, now) && rule.filter().matches(key, null, marker.getSize())))
           .findFirst().orElse(null);
       if (removing != null) {
         String versionId = object.getLatestVersion();

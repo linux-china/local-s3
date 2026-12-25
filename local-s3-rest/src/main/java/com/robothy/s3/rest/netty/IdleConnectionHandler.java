@@ -17,8 +17,10 @@ import org.slf4j.LoggerFactory;
  * Closes connections that have had no reads or writes for the idle timeout, so that idle keep-alive
  * connections don't pile up.
  *
- * <p>A connection with a request in flight is never closed: handling a request, or writing a streamed
- * response, may take longer than the timeout without any I/O on the connection. The handler must sit on
+ * <p>A connection whose request is being handled is never closed: handling a request, or writing a streamed
+ * response, may take longer than the timeout without any I/O on the connection. One whose request is still being
+ * received is, as nothing else ends the request of a client that vanished without closing its connection, unless it is
+ * this server that doesn't read, e.g. while the body waits for the disk. The handler must sit on
  * the channel's event loop between the HTTP codec and {@linkplain io.netty.handler.stream.ChunkedWriteHandler}'s
  * callers, where it sees Netty {@linkplain HttpRequest}s and the response messages before they are chunked.
  */
@@ -30,6 +32,17 @@ public class IdleConnectionHandler extends IdleStateHandler {
    * Requests received whose response hasn't been written completely. Only accessed on the event loop.
    */
   private int inFlightRequests;
+
+  /**
+   * Whether the end of the last request received is still to come. Only accessed on the event loop.
+   */
+  private boolean receivingRequest;
+
+  /**
+   * Whether the server didn't read the connection for some of the time since its last read, which is then no measure of
+   * how long the client has been silent. Only accessed on the event loop.
+   */
+  private boolean readSuspended;
 
   /**
    * Create a handler.
@@ -48,8 +61,18 @@ public class IdleConnectionHandler extends IdleStateHandler {
   public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
     if (msg instanceof HttpRequest) {
       inFlightRequests++;
+      receivingRequest = true;
+    }
+    if (msg instanceof LastHttpContent) {
+      receivingRequest = false;
     }
     super.channelRead(ctx, msg);
+  }
+
+  @Override
+  public void channelReadComplete(ChannelHandlerContext ctx) throws Exception {
+    super.channelReadComplete(ctx);
+    readSuspended = !ctx.channel().config().isAutoRead();
   }
 
   @Override
@@ -75,10 +98,21 @@ public class IdleConnectionHandler extends IdleStateHandler {
 
   @Override
   protected void channelIdle(ChannelHandlerContext ctx, IdleStateEvent evt) {
-    if (inFlightRequests == 0) {
+    if (inFlightRequests == 0 || isClientSilentInRequest(ctx)) {
       log.debug("Closing idle connection {}.", ctx.channel().id());
       ctx.close();
     }
+  }
+
+  /**
+   * Whether the client owes the rest of its request, and could have sent it for the whole idle time. A request before
+   * it, which may still be handled, isn't the client's to finish. After a time that the server didn't read for, the
+   * client gets another one.
+   */
+  private boolean isClientSilentInRequest(ChannelHandlerContext ctx) {
+    boolean suspendedBefore = readSuspended;
+    readSuspended = !ctx.channel().config().isAutoRead();
+    return receivingRequest && inFlightRequests == 1 && !suspendedBefore && !readSuspended;
   }
 
 }

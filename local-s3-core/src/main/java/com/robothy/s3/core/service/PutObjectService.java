@@ -164,7 +164,8 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
         }
         VersionedObjectMetadata version = new VersionedObjectMetadata();
         version.setCreationDate(System.currentTimeMillis());
-        if (Objects.isNull(appendedTo)) {
+        boolean creates = Objects.isNull(appendedTo);
+        if (creates) {
           version.setContentType(options.getContentType());
           version.setSystemMetadata(systemMetadataToStore(bucketName, options));
           if (Objects.nonNull(options.getUserMetadata())) {
@@ -194,6 +195,9 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
           }
           PreconditionAssertions.assertWritePreconditionsHold(options.getPreconditions(), key,
               bucketMetadata.getObjectMetadata(key).orElse(null));
+          if (creates) {
+            applyBucketDefaultEncryption(bucketMetadata, version);
+          }
           PutObjectAns ans = addVersion(bucketMetadata, storage(), key, version);
           publishChange(S3Change.objectVersion(S3ChangeType.OBJECT_CREATED, options.getOperation(), bucketName, key,
               ans.getVersionId(), ans.getSize(), ans.getEtag(), version.getContentType(), version.getUserMetadata()));
@@ -263,6 +267,7 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
       BucketMetadata bucketMetadata = BucketAssertions.assertBucketExists(localS3Metadata(), bucketName);
       PreconditionAssertions.assertWritePreconditionsHold(preconditions, key,
           bucketMetadata.getObjectMetadata(key).orElse(null));
+      applyBucketDefaultEncryption(bucketMetadata, versionedObjectMetadata);
       PutObjectAns ans = addVersion(bucketMetadata, storage(), key, versionedObjectMetadata);
       publishChange(S3Change.objectVersion(S3ChangeType.OBJECT_CREATED, operation, bucketName, key,
           ans.getVersionId(), ans.getSize(), ans.getEtag(), versionedObjectMetadata.getContentType(),
@@ -272,11 +277,12 @@ public interface PutObjectService extends LocalS3MetadataApplicable, StorageAppl
   }
 
   // The caller holds the write lock, e.g. CompleteMultipartUploadService, which removes the upload under the same lock.
+  // The default encryption of the bucket is left to the callers that store a new object: a version that is renamed or
+  // appended to, or was uploaded in parts, has had its encryption, or none, since before.
   static PutObjectAns addVersion(BucketMetadata bucketMetadata, Storage storage, String key,
                                  VersionedObjectMetadata versionedObjectMetadata) {
     // Rejects Object Lock settings for a bucket without Object Lock before anything changes.
     ObjectLockAssertions.applyBucketObjectLock(bucketMetadata, versionedObjectMetadata);
-    applyBucketDefaultEncryption(bucketMetadata, versionedObjectMetadata);
     String versionId = IdUtils.defaultGenerator().nextStrId();
     ObjectMetadata objectMetadata;
     if (bucketMetadata.getObjectMetadata(key).isPresent()) {

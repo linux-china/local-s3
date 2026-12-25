@@ -526,13 +526,12 @@ public class LocalS3RouterFactory {
    */
   private static void objectReadRoutes(Routes routes, ServiceFactory factory, SharedControllers shared) {
     routes
-        .add("GetObject", GET, BUCKET_KEY_PATH, HeaderCondition.hasNot(AmzHeaderNames.X_AMZ_OBJECT_ATTRIBUTES),
-            new GetObjectController(factory))
+        .add("GetObject", GET, BUCKET_KEY_PATH, new GetObjectController(factory))
         .add("GetObjectAcl", GET, BUCKET_KEY_PATH, has("acl"), new GetObjectAclController(factory))
         .add("GetObjectAnnotation", GET, BUCKET_KEY_PATH, has("annotation", "annotationName"),
             shared.objectAnnotation()::get)
         .add("GetObjectAttributes", GET, BUCKET_KEY_PATH, has("attributes"),
-            HeaderCondition.has(AmzHeaderNames.X_AMZ_OBJECT_ATTRIBUTES), new GetObjectAttributesController(factory))
+            new GetObjectAttributesController(factory))
         .add("GetObjectLegalHold", GET, BUCKET_KEY_PATH, has("legal-hold"), shared.objectLock()::getLegalHold)
         .add("GetObjectRetention", GET, BUCKET_KEY_PATH, has("retention"), shared.objectLock()::getRetention)
         .add("GetObjectTagging", GET, BUCKET_KEY_PATH, has("tagging"), shared.objectTagging()::get)

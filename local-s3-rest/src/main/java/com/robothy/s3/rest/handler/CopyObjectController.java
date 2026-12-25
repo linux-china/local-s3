@@ -24,8 +24,6 @@ import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import java.time.Instant;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -70,8 +68,8 @@ class CopyObjectController extends ObjectHttpRequestHandler {
     CopySource copySource = CopySource.of(request);
 
     CopyObjectOptions.MetadataDirective metadataDirective = parseMetadataDirective(request);
-    Map<String, String> userMetadata = extractUserMetadata(request, metadataDirective);
     boolean replaceMetadata = metadataDirective == CopyObjectOptions.MetadataDirective.REPLACE;
+    Map<String, String> userMetadata = replaceMetadata ? RequestUtils.extractUserMetadata(request) : Map.of();
 
     CopyObjectOptions.TaggingDirective taggingDirective = parseTaggingDirective(request);
     String[][] tagging = taggingDirective == CopyObjectOptions.TaggingDirective.REPLACE
@@ -150,24 +148,5 @@ class CopyObjectController extends ObjectHttpRequestHandler {
           metadataDirectiveHeader, "Invalid metadata directive.");
     }
   }
-  
-  private Map<String, String> extractUserMetadata(RouterHttpRequest request,
-                                                  CopyObjectOptions.MetadataDirective metadataDirective) {
-    if (metadataDirective != CopyObjectOptions.MetadataDirective.REPLACE) {
-      return Collections.emptyMap();
-    }
-    
-    Map<String, String> userMetadata = new HashMap<>();
-    for (Map.Entry<String, String> entry : request.getHeaders().entrySet()) {
-      String name = entry.getKey().toString();
-      String value = entry.getValue();
-      
-      if (name != null && name.startsWith(AmzHeaderNames.X_AMZ_META_PREFIX)) {
-        String key = name.substring(AmzHeaderNames.X_AMZ_META_PREFIX.length());
-        userMetadata.put(key, value);
-      }
-    }
-    
-    return userMetadata;
-  }
+
 }

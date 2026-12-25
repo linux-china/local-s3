@@ -25,6 +25,6 @@ public class CompletedPart {
   private String etag;
 
   @JacksonXmlProperty(localName = "PartNumber")
-  private int partNumber;
+  private Integer partNumber;
 
 }

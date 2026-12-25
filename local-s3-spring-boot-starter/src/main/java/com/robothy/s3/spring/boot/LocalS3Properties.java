@@ -468,7 +468,8 @@ public class LocalS3Properties {
     private DataSize maxHeaderSize = DataSize.ofBytes(LocalS3Config.DEFAULT_MAX_REQUEST_HEADER_SIZE);
 
     /**
-     * Time after which a connection without reads or writes is closed; {@code 0} never closes it.
+     * Time after which a connection without reads or writes is closed, also in the middle of a request body, but not
+     * while a request is handled; {@code 0} never closes it.
      */
     private Duration idleConnectionTimeout = Duration.ofSeconds(LocalS3Config.DEFAULT_IDLE_CONNECTION_TIMEOUT_SECONDS);
 

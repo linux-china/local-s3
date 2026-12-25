@@ -182,8 +182,9 @@ public final class NettySettings {
     }
 
     /**
-     * Set the seconds after which a connection without reads or writes is closed. A connection with a
-     * request in flight is never closed. Default value is
+     * Set the seconds after which a connection without reads or writes is closed. A connection whose request
+     * is being handled, or its response sent, is never closed; one whose client stopped in the middle of a
+     * request body is, and what was received of the body is discarded. Default value is
      * {@linkplain LocalS3Config#DEFAULT_IDLE_CONNECTION_TIMEOUT_SECONDS}; {@code 0} never closes idle
      * connections.
      *

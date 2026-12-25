@@ -64,7 +64,6 @@ class UnroutedRequestsTest {
       "GET, /bucket/key, cors",               // GetObject
       "PUT, /bucket/key, uploadId=1",         // PutObject, without the partNumber of UploadPart
       "DELETE, /bucket/key, acl",             // DeleteObject
-      "GET, /bucket/key, attributes",         // GetObject, without the header of GetObjectAttributes
   })
   void aSubresourceThatNoRouteIsForAnswersNotImplemented(String method, String path, String query) {
     assertEquals(LocalS3Router.NOT_FOUND_OPERATION, match(method, path, query, Map.of()).operation());
@@ -75,6 +74,7 @@ class UnroutedRequestsTest {
       "GET, /bucket, '', ListObjects",
       "GET, /bucket, v=3&prefix=a, ListObjects",
       "GET, /bucket/key, versionId=1&partNumber=1, GetObject",
+      "GET, /bucket/key, attributes, GetObjectAttributes",
       "DELETE, /bucket/key, versionId=1, DeleteObject",
       "OPTIONS, /bucket, acl, BucketCorsPreflight",
       "OPTIONS, /bucket/key, tagging, ObjectCorsPreflight",
@@ -83,6 +83,15 @@ class UnroutedRequestsTest {
   void parametersThatNameNoOperationAreLeftToTheOperation(String method, String path, String query,
                                                          String operation) {
     assertEquals(operation, match(method, path, query, Map.of()).operation());
+  }
+
+  @Test
+  void aHeaderOfGetObjectAttributesAloneNamesNoOperation() {
+    Map<String, String> headers = Map.of("x-amz-object-attributes", "ETag");
+    assertEquals("GetObject", match("GET", "/bucket/key", "", headers).operation());
+    assertEquals("GetObjectAttributes", match("GET", "/bucket/key", "attributes", headers).operation());
+    assertEquals("GetObjectTagging", match("GET", "/bucket/key", "tagging", headers).operation());
+    assertEquals(LocalS3Router.NOT_FOUND_OPERATION, match("GET", "/bucket/key", "cors", headers).operation());
   }
 
   @Test

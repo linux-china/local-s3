@@ -577,6 +577,24 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + `CompleteMultipartUpload` of an upload with thousands of parts no longer spends seconds of CPU on combining the CRCs of
   the parts into the one of the object: 10,000 parts take milliseconds, rather than more than four seconds with
   `CRC64NVME`, the default.
++ An object uploaded in parts without a `Content-Type` is served as `binary/octet-stream`, like any other object without
+  one, and its change event has a `contentType()` of `null`; both were `octet/stream`. An object that was completed
+  before keeps `octet/stream`.
++ A lifecycle rule with `Days` or `Date` also removes a delete marker that is the only version left of its object, once
+  the marker is due, like Amazon S3 does; only a rule with `ExpiredObjectDeleteMarker` did. See
+  [lifecycle configuration](docs/semantics.md#lifecycle-configuration).
++ `RenameObject`, an append and `CompleteMultipartUpload` no longer give an object that was stored without encryption,
+  or an upload that was created without it, the default encryption that its bucket got since.
++ `CopyObject` with `x-amz-metadata-directive: REPLACE` and an `x-amz-meta-` header without a name answers
+  `400 InvalidArgument`, like `PutObject`, rather than storing metadata with an empty name.
++ A connection whose client stopped in the middle of a request body, e.g. because it lost its network, is closed after
+  `idleConnectionTimeoutSeconds`, and what was received of the body is discarded. It stayed open for good, with its
+  temporary file or its share of `maxInMemoryBytes`. A client that pauses for longer within a body needs a longer
+  timeout.
++ `CompleteMultipartUpload` with a `<Part>` without a `<PartNumber>` answers `400 MalformedXML` rather than
+  `400 InvalidPart`, and `GetObjectAttributes` without `x-amz-object-attributes` answers `400 InvalidArgument` rather
+  than `501 NotImplemented`. A `GET` of an object with that header but without `?attributes` is a `GetObject`, rather
+  than answered `501` too.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

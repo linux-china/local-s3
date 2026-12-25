@@ -67,9 +67,11 @@ class CompleteMultipartUploadController extends ObjectHttpRequestHandler {
     CompleteMultipartUploadAns completeMultipartUploadAns;
     try(InputStream in = RequestBodies.inputStream(request.getBody())) {
       CompleteMultipartUpload completeMultipartUpload = xmlMapper.readValue(in, CompleteMultipartUpload.class);
-      // S3 rejects a request that lists no part as malformed XML.
+      // S3 rejects a request that lists no part, or a part without its number, as malformed XML.
       if (completeMultipartUpload == null || completeMultipartUpload.getParts() == null
-          || completeMultipartUpload.getParts().isEmpty()) {
+          || completeMultipartUpload.getParts().isEmpty()
+          || completeMultipartUpload.getParts().stream()
+          .anyMatch(part -> part == null || part.getPartNumber() == null)) {
         throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
       List<CompleteMultipartUploadPartOption> parts = completeMultipartUpload.getParts().stream().map(part -> CompleteMultipartUploadPartOption.builder()

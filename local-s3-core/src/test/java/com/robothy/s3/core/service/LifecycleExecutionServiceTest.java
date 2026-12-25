@@ -153,6 +153,47 @@ class LifecycleExecutionServiceTest {
     assertTrue(bucket().getObjectMap().containsKey("gone"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"<Days>2</Days>", "<Date>2100-01-01T00:00:00Z</Date>"})
+  void anExpirationRuleRemovesADeleteMarkerThatIsLeftAloneOnceItIsDue(String expiration) {
+    deleteInVersionedBucket(expiration, "<Prefix></Prefix>");
+    Instant notDue = Instant.now().plus(Duration.ofDays(1));
+    Instant due = expiration.contains("Days") ? Instant.now().plus(Duration.ofDays(3))
+        : Instant.parse("2100-01-01T00:00:00Z");
+
+    objectService.applyLifecycle(BUCKET, notDue);
+    assertTrue(bucket().getObjectMap().containsKey("gone"));
+
+    String marker = bucket().getObjectMetadata("gone").orElseThrow().getLatestVersion();
+    List<LifecycleActionAns> actions = objectService.applyLifecycle(BUCKET, due);
+    assertTrue(actions.contains(new LifecycleActionAns(BUCKET, "expire",
+        LifecycleActionAns.Type.EXPIRED_DELETE_MARKER_REMOVED, "gone", marker, null)));
+    assertFalse(bucket().getObjectMap().containsKey("gone"));
+    // The marker of a key that still has a version is what hides the version.
+    assertTrue(bucket().getObjectMetadata("hidden").orElseThrow().getLatest().isDeleted());
+  }
+
+  /** A delete marker has no tags and no size. */
+  @ParameterizedTest
+  @ValueSource(strings = {"<Tag><Key>k</Key><Value>v</Value></Tag>",
+      "<ObjectSizeGreaterThan>0</ObjectSizeGreaterThan>", "<Prefix>other/</Prefix>"})
+  void anExpirationRuleLeavesADeleteMarkerThatItsFilterDoesNotSelect(String filter) {
+    deleteInVersionedBucket("<Days>1</Days>", filter);
+
+    objectService.applyLifecycle(BUCKET, Instant.now().plus(Duration.ofDays(3)));
+    assertTrue(bucket().getObjectMap().containsKey("gone"));
+  }
+
+  private void deleteInVersionedBucket(String expiration, String filter) {
+    bucketService.setVersioningEnabled(BUCKET, true);
+    objectService.deleteObject(BUCKET, "gone");
+    put("hidden");
+    objectService.deleteObject(BUCKET, "hidden");
+    bucketService.putBucketLifecycleConfiguration(BUCKET, ("<LifecycleConfiguration><Rule><ID>expire</ID>"
+        + "<Status>Enabled</Status><Filter>%s</Filter><Expiration>%s</Expiration></Rule></LifecycleConfiguration>")
+        .formatted(filter, expiration), null);
+  }
+
   @Test
   void aStoredConfigurationThatCantBeReadHasNoRules() {
     // Put refuses it now, but a data path of an older version may still have it.

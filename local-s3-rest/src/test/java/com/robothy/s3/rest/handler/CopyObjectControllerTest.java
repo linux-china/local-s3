@@ -70,6 +70,20 @@ class CopyObjectControllerTest {
   }
 
   @Test
+  void aMetadataHeaderWithoutANameIsRejectedOnlyIfTheMetadataIsReplaced() {
+    CopyObjectController copyObjectController = new CopyObjectController(Mockito.mock(ServiceFactory.class));
+    Map<String, String> headers = new HashMap<>(Map.of(
+        AmzHeaderNames.X_AMZ_COPY_SOURCE, "/my-bucket/a.txt",
+        AmzHeaderNames.X_AMZ_META_PREFIX, "v"));
+    assertEquals(Collections.emptyMap(), copyObjectController.parseCopyOptions(
+        RouterHttpRequest.builder().headers(headers).build()).getUserMetadata());
+
+    headers.put(AmzHeaderNames.X_AMZ_METADATA_DIRECTIVE, "REPLACE");
+    RouterHttpRequest replacing = RouterHttpRequest.builder().headers(headers).build();
+    assertThrows(LocalS3InvalidArgumentException.class, () -> copyObjectController.parseCopyOptions(replacing));
+  }
+
+  @Test
   void testInvalidMetadataDirective() {
     ServiceFactory serviceFactory = Mockito.mock(ServiceFactory.class);
     CopyObjectController copyObjectController = new CopyObjectController(serviceFactory);

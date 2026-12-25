@@ -534,11 +534,46 @@ class MalformedRequestTest {
       HttpResponse<String> rejected =
           s3("", "POST", upload, "<CompleteMultipartUpload>" + parts + "</CompleteMultipartUpload>").send();
       assertEquals(400, rejected.statusCode(), parts + " -> " + rejected.body());
+      if (!parts.contains("<PartNumber>")) {
+        assertTrue(rejected.body().contains("<Code>MalformedXML</Code>"), parts + " -> " + rejected.body());
+      }
     }
 
     HttpResponse<String> completed = s3("", "POST", upload, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber>"
         + etag + "</Part></CompleteMultipartUpload>").send();
     assertEquals(200, completed.statusCode(), completed.body());
+  }
+
+  @Test
+  void aBadListOfAttributesOfGetObjectAttributesIsAnErrorOfTheClient() throws Exception {
+    s3("", "PUT", "/malformed/attributes", "x").send();
+    for (Map<String, String> headers : List.<Map<String, String>>of(Map.of(), Map.of("x-amz-object-attributes", ""),
+        Map.of("x-amz-object-attributes", "zz"))) {
+      HttpResponse<String> answer =
+          new Request("", "GET", "/malformed/attributes?attributes", headers, "", null).send();
+      assertEquals(400, answer.statusCode(), headers + " -> " + answer.body());
+      assertTrue(answer.body().contains("<Code>InvalidArgument</Code>"), headers + " -> " + answer.body());
+    }
+  }
+
+  @Test
+  void getObjectIgnoresTheAttributesOfGetObjectAttributes() throws Exception {
+    s3("", "PUT", "/malformed/attributes", "content").send();
+    HttpResponse<String> answer = new Request("", "GET", "/malformed/attributes",
+        Map.of("x-amz-object-attributes", "ETag"), "", null).send();
+    assertEquals(200, answer.statusCode(), answer.body());
+    assertEquals("content", answer.body());
+  }
+
+  @Test
+  void aMetadataHeaderWithoutANameIsAnErrorOfTheClient() throws Exception {
+    s3("", "PUT", "/malformed/source", "x").send();
+    for (Map<String, String> headers : List.of(Map.of("x-amz-meta-", "v"), Map.of("x-amz-meta-", "v",
+        "x-amz-copy-source", "/malformed/source", "x-amz-metadata-directive", "REPLACE"))) {
+      HttpResponse<String> answer = new Request("", "PUT", "/malformed/metadata", headers, "", null).send();
+      assertEquals(400, answer.statusCode(), headers + " -> " + answer.body());
+      assertTrue(answer.body().contains("<Code>InvalidArgument</Code>"), headers + " -> " + answer.body());
+    }
   }
 
   /** The object wasn't uploaded in parts, so the answer has none that the headers would page. */

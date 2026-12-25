@@ -12,6 +12,9 @@ import com.robothy.s3.core.model.request.PutObjectOptions;
 import com.robothy.s3.rest.LocalS3;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -136,6 +139,28 @@ public class S3ChangeListenerIntegrationTest {
     assertFalse(delete.deleteMarker());
     assertNull(delete.size());
     assertNull(delete.etag());
+  }
+
+  /**
+   * The upload is created over plain HTTP, since a client may send a content type of its own.
+   */
+  @Test
+  void anObjectUploadedInPartsWithoutAContentTypeHasNone() throws Exception {
+    s3.createBucket(request -> request.bucket(BUCKET));
+    HttpResponse<String> created = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+            URI.create("http://127.0.0.1:" + localS3.getPort() + "/" + BUCKET + "/parts.bin?uploads"))
+        .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, created.statusCode(), created.body());
+    String uploadId = created.body().replaceAll("(?s).*<UploadId>|</UploadId>.*", "");
+    String etag = s3.uploadPart(request -> request.bucket(BUCKET).key("parts.bin").uploadId(uploadId).partNumber(1),
+        RequestBody.fromString("part")).eTag();
+    s3.completeMultipartUpload(request -> request.bucket(BUCKET).key("parts.bin").uploadId(uploadId)
+        .multipartUpload(upload -> upload.parts(CompletedPart.builder().partNumber(1).eTag(etag).build())));
+
+    assertEquals("CompleteMultipartUpload", lastObjectChange().operation());
+    assertNull(lastObjectChange().contentType());
+    assertEquals("binary/octet-stream",
+        s3.headObject(request -> request.bucket(BUCKET).key("parts.bin")).contentType());
   }
 
   /**

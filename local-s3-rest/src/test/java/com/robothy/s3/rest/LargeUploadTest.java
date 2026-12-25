@@ -183,6 +183,36 @@ class LargeUploadTest {
   }
 
   /**
+   * A client that vanishes in the middle of a body, without closing its connection, leaves neither the connection nor
+   * the body behind.
+   */
+  @ParameterizedTest
+  @EnumSource(LocalS3Mode.class)
+  void closesAConnectionWhoseClientStoppedInTheMiddleOfABody(LocalS3Mode mode, @TempDir Path dataPath)
+      throws Exception {
+    LocalS3 localS3 = start(mode, dataPath, 1);
+    try (Socket socket = new Socket("127.0.0.1", localS3.getPort())) {
+      socket.setSoTimeout(10_000);
+      socket.getOutputStream().write(concat(("PUT /bucket/half HTTP/1.1\r\nHost: localhost\r\nContent-Length: "
+          + 8 * FILE_THRESHOLD + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), randomBytes(2 * FILE_THRESHOLD)));
+      socket.getOutputStream().flush();
+
+      assertEquals(0, socket.getInputStream().readAllBytes().length, "Closed without an answer.");
+      assertEquals(404, get(localS3, "/bucket/half", null).statusCode());
+      if (mode == LocalS3Mode.PERSISTENCE) {
+        Path bodyFiles = dataPath.resolve(LocalS3Manager.STORAGE_DIRECTORY).resolve(LocalS3.REQUEST_BODY_DIRECTORY);
+        // Deleted off the event loop, once the connection is closed.
+        for (int i = 0; i < 100 && countFiles(bodyFiles) > 0; i++) {
+          Thread.sleep(50);
+        }
+        assertEquals(0, countFiles(bodyFiles), "The body file was deleted.");
+      }
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  /**
    * Upload an object in parts.
    *
    * @return the response to the {@code CompleteMultipartUpload}.
