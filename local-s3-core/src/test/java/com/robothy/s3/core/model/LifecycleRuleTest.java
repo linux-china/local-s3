@@ -90,6 +90,20 @@ class LifecycleRuleTest {
     assertEquals(7, LifecycleRule.rulesOf(configuration).get(0).expirationDays());
   }
 
+  /**
+   * A configuration with an unknown element was accepted, and applied, before {@code PutBucketLifecycleConfiguration}
+   * refused it; the data path that holds one keeps working.
+   */
+  @Test
+  void ignoresAnUnknownElementOfAStoredConfiguration() {
+    List<LifecycleRule> rules = LifecycleRule.rulesOf("<LifecycleConfiguration><Rule><ID>r</ID>"
+        + "<Status>Enabled</Status><Expiration><Days>7</Days><Foo>1</Foo></Expiration><Bar><Baz/></Bar></Rule>"
+        + "</LifecycleConfiguration>");
+
+    assertEquals(1, rules.size());
+    assertEquals(7, rules.get(0).expirationDays());
+  }
+
   @Test
   void readsRulesFromManyThreads() throws Exception {
     ExecutorService executor = Executors.newFixedThreadPool(8);

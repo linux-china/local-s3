@@ -14,7 +14,9 @@ import com.robothy.s3.core.service.manager.LocalS3Manager;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -161,6 +163,41 @@ class BucketLifecycleServiceTest extends LocalS3ServiceTestBase {
     assertEquals(1, LifecycleRule.parse(configuration).size());
   }
 
+  /**
+   * Every element that Amazon S3 documents is accepted, and read as it was put.
+   */
+  @Test
+  void acceptsEveryElementOfARule() {
+    BucketService bucketService = LocalS3Manager.createInMemoryS3Manager().bucketService();
+    bucketService.createBucket(BUCKET);
+    String actions = "<Expiration><Date>2030-01-01</Date>"
+        + "<ExpiredObjectDeleteMarker>false</ExpiredObjectDeleteMarker></Expiration>"
+        + "<Transition><Date>2029-01-01</Date><StorageClass>GLACIER</StorageClass></Transition>"
+        + "<Transition><Days>30</Days><StorageClass>GLACIER</StorageClass></Transition>"
+        + "<NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays>"
+        + "<NewerNoncurrentVersions>2</NewerNoncurrentVersions></NoncurrentVersionExpiration>"
+        + "<NoncurrentVersionTransition><NoncurrentDays>3</NoncurrentDays><StorageClass>GLACIER</StorageClass>"
+        + "<NewerNoncurrentVersions>1</NewerNoncurrentVersions></NoncurrentVersionTransition>"
+        + "<AbortIncompleteMultipartUpload><DaysAfterInitiation>4</DaysAfterInitiation>"
+        + "</AbortIncompleteMultipartUpload>";
+    String filter = "<Filter><And><Prefix>a/</Prefix><Tag><Key>k</Key><Value>v</Value></Tag><Tag><Key>e</Key></Tag>"
+        + "<ObjectSizeGreaterThan>1</ObjectSizeGreaterThan><ObjectSizeLessThan>9</ObjectSizeLessThan></And></Filter>";
+    String configuration = "<LifecycleConfiguration>"
+        + "<Rule><ID>filtered</ID>" + filter + "<Status>Enabled</Status>" + actions + "</Rule>"
+        + "<Rule><ID>legacy</ID><Prefix>b/</Prefix><Status>Disabled</Status>" + actions + "</Rule>"
+        + "</LifecycleConfiguration>";
+
+    bucketService.putBucketLifecycleConfiguration(BUCKET, configuration, null);
+
+    long date = Instant.parse("2030-01-01T00:00:00Z").toEpochMilli();
+    assertEquals(List.of(
+        new LifecycleRule("filtered", true, new LifecycleRule.Filter("a/", Map.of("k", "v", "e", ""), 1L, 9L), null,
+            date, false, 7, 2, 4),
+        new LifecycleRule("legacy", false, new LifecycleRule.Filter("b/", Map.of(), null, null), null, date, false, 7,
+            2, 4)),
+        LifecycleRule.rulesOf(bucketService.getBucketLifecycleConfiguration(BUCKET).get().configuration()));
+  }
+
   @Test
   void acceptsTheMaxNumberOfRules() {
     BucketService bucketService = LocalS3Manager.createInMemoryS3Manager().bucketService();
@@ -253,6 +290,38 @@ class BucketLifecycleServiceTest extends LocalS3ServiceTestBase {
         Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><And><Prefix>a/</Prefix>"
             + "<ObjectSizeLessThan>-1</ObjectSizeLessThan></And></Filter>" + expire), null,
             S3ErrorCode.InvalidArgument),
+        // An unknown element, whatever it has in it, would be ignored, or fail the reading of all of the rules.
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Foo><Bar/></Foo><Days>1</Days></Expiration>"),
+            null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Expiration><Day>1</Day></Expiration>"), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Transition><Days>1</Days>"
+            + "<ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Transition>"), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><NoncurrentVersionExpiration>"
+            + "<NoncurrentDays>1</NoncurrentDays><StorageClass>GLACIER</StorageClass></NoncurrentVersionExpiration>"),
+            null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><AbortIncompleteMultipartUpload><Days>1</Days>"
+            + "</AbortIncompleteMultipartUpload>"), null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Foo/>" + expire), null, S3ErrorCode.MalformedXML),
+        // An ignored element of a filter would make the rule apply to more objects than the client meant.
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><Suffix>.tmp</Suffix></Filter>" + expire), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><And><And><Prefix>a/</Prefix></And></And></Filter>"
+            + expire), null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><Tag><Name>k</Name><Value>v</Value></Tag></Filter>"
+            + expire), null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><Tag><Value>v</Value></Tag></Filter>" + expire),
+            null, S3ErrorCode.MalformedXML),
+        // Elements in the place of a text.
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Prefix><Foo/></Prefix>" + expire), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><Prefix><Foo/></Prefix></Filter>" + expire), null,
+            S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Filter><Tag><Key>k</Key><Value><Foo/></Value></Tag>"
+            + "</Filter>" + expire), null, S3ErrorCode.MalformedXML),
+        Arguments.of(rule("<ID>r</ID><Status>Enabled</Status><Transition><Days>1</Days>"
+            + "<StorageClass><Foo/></StorageClass></Transition>"), null, S3ErrorCode.MalformedXML),
         // A document type could declare entities that read files or URLs; it is refused rather than resolved.
         Arguments.of("<!DOCTYPE LifecycleConfiguration [<!ENTITY id SYSTEM \"file:///etc/passwd\">]>"
             + rule("<ID>&id;</ID><Status>Enabled</Status>" + expire), null, S3ErrorCode.MalformedXML)

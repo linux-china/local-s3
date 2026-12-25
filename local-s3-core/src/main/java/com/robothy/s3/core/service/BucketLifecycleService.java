@@ -40,9 +40,6 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
    */
   int MAX_DAYS = 1_000_000;
 
-  Set<String> RULE_ACTIONS = Set.of("Expiration", "Transition", "NoncurrentVersionExpiration",
-      "NoncurrentVersionTransition", "AbortIncompleteMultipartUpload");
-
   default BucketLifecycleConfiguration putBucketLifecycleConfiguration(String bucketName, String configuration,
                                                                        String transitionDefaultMinimumObjectSize) {
     return changeBucket(bucketName, () -> {
@@ -88,12 +85,27 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
     try {
       XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(configuration));
+      boolean allHaveIds;
       try {
-        return validateLifecycleConfiguration(reader);
+        allHaveIds = validateLifecycleConfiguration(reader);
       } finally {
         reader.close();
       }
+      assertRulesAreReadable(configuration);
+      return allHaveIds;
     } catch (XMLStreamException _) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
+  }
+
+  /**
+   * Reads the rules the way they are read to be applied: a configuration that can't be read has no rules then, which
+   * nobody but the log would tell the client that put it.
+   */
+  private static void assertRulesAreReadable(String configuration) {
+    try {
+      LifecycleRule.parse(configuration);
+    } catch (IllegalArgumentException _) {
       throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
     }
   }
@@ -146,18 +158,19 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
         expiredObjectDeleteMarker |= validateDateOfAction(reader, element);
       } else if ("NoncurrentVersionExpiration".equals(element)) {
         hasAction = true;
-        validateNumbers(reader, element, Map.of("NoncurrentDays", 1L, "NewerNoncurrentVersions", 0L));
+        validateNumbers(reader, element, Map.of("NoncurrentDays", 1L, "NewerNoncurrentVersions", 0L), false);
       } else if ("NoncurrentVersionTransition".equals(element)) {
         hasAction = true;
-        validateNumbers(reader, element, Map.of("NoncurrentDays", 0L, "NewerNoncurrentVersions", 0L));
+        validateNumbers(reader, element, Map.of("NoncurrentDays", 0L, "NewerNoncurrentVersions", 0L), true);
       } else if ("AbortIncompleteMultipartUpload".equals(element)) {
         hasAction = true;
-        validateNumbers(reader, element, Map.of("DaysAfterInitiation", 1L));
+        validateNumbers(reader, element, Map.of("DaysAfterInitiation", 1L), false);
       } else if ("Filter".equals(element)) {
-        tagFilter = hasTag(reader);
-      } else {
-        hasAction |= RULE_ACTIONS.contains(element);
+        tagFilter = hasTag(reader, true);
+      } else if ("Prefix".equals(element)) {
         skipElement(reader);
+      } else {
+        throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
     }
     if (!"Enabled".equals(status) && !"Disabled".equals(status)) {
@@ -190,20 +203,24 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
    * @return whether the action has {@code ExpiredObjectDeleteMarker} set to {@code true}.
    */
   private static boolean validateDateOfAction(XMLStreamReader reader, String action) throws XMLStreamException {
+    boolean expiration = "Expiration".equals(action);
     boolean expiredObjectDeleteMarker = false;
     while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
-      if ("ExpiredObjectDeleteMarker".equals(reader.getLocalName())) {
+      if (expiration && "ExpiredObjectDeleteMarker".equals(reader.getLocalName())) {
         expiredObjectDeleteMarker = Boolean.parseBoolean(reader.getElementText().trim());
         continue;
       }
       if ("Days".equals(reader.getLocalName())) {
         // A transition may be due on the day an object is created; an expiration may not.
-        validateNumber(reader, action, "Expiration".equals(action) ? 1 : 0);
+        validateNumber(reader, action, expiration ? 1 : 0);
+        continue;
+      }
+      if (!expiration && "StorageClass".equals(reader.getLocalName())) {
+        reader.getElementText();
         continue;
       }
       if (!"Date".equals(reader.getLocalName())) {
-        skipElement(reader);
-        continue;
+        throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
       String date = reader.getElementText().trim();
       long millis;
@@ -220,17 +237,19 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
   }
 
   /**
-   * Validates the numbers of an action that has no date, given the minimum of each by its name, and skips the rest.
-   * Leaves the reader at the end element of the action.
+   * Validates an action that has no date, given the minimum of each of its numbers by name, and whether it has a
+   * {@code StorageClass}. Leaves the reader at the end element of the action.
    */
-  private static void validateNumbers(XMLStreamReader reader, String action, Map<String, Long> minimums)
-      throws XMLStreamException {
+  private static void validateNumbers(XMLStreamReader reader, String action, Map<String, Long> minimums,
+                                      boolean storageClass) throws XMLStreamException {
     while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
       Long minimum = minimums.get(reader.getLocalName());
-      if (minimum == null) {
-        skipElement(reader);
-      } else {
+      if (minimum != null) {
         validateNumber(reader, action, minimum);
+      } else if (storageClass && "StorageClass".equals(reader.getLocalName())) {
+        reader.getElementText();
+      } else {
+        throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
     }
   }
@@ -273,21 +292,44 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
     }
   }
 
-  /** Leaves the reader at the end element of the filter, or of its {@code And}. */
-  private static boolean hasTag(XMLStreamReader reader) throws XMLStreamException {
+  /**
+   * Leaves the reader at the end element of the filter, or of its {@code And}, which has no {@code And} of its own.
+   */
+  private static boolean hasTag(XMLStreamReader reader, boolean andAllowed) throws XMLStreamException {
     boolean tag = false;
     while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
       String element = reader.getLocalName();
-      if ("And".equals(element)) {
-        tag |= hasTag(reader);
+      if (andAllowed && "And".equals(element)) {
+        tag |= hasTag(reader, false);
       } else if ("ObjectSizeGreaterThan".equals(element) || "ObjectSizeLessThan".equals(element)) {
         validateObjectSize(reader);
-      } else {
-        tag |= "Tag".equals(element);
+      } else if ("Tag".equals(element)) {
+        tag = true;
+        validateTag(reader);
+      } else if ("Prefix".equals(element)) {
         skipElement(reader);
+      } else {
+        // Ignored, it would make the rule apply to more objects than the client meant.
+        throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
       }
     }
     return tag;
+  }
+
+  /** Leaves the reader at the end element of the tag. */
+  private static void validateTag(XMLStreamReader reader) throws XMLStreamException {
+    boolean key = false;
+    while (nextElement(reader) == XMLStreamConstants.START_ELEMENT) {
+      if ("Key".equals(reader.getLocalName())) {
+        key = true;
+      } else if (!"Value".equals(reader.getLocalName())) {
+        throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+      }
+      skipElement(reader);
+    }
+    if (!key) {
+      throw new LocalS3RequestException(S3ErrorCode.MalformedXML);
+    }
   }
 
   private static int nextElement(XMLStreamReader reader) throws XMLStreamException {
@@ -312,6 +354,7 @@ public interface BucketLifecycleService extends LocalS3MetadataApplicable {
     return XMLStreamConstants.END_DOCUMENT;
   }
 
+  /** Skips an element that {@linkplain #assertRulesAreReadable} reads, and thereby checks. */
   private static void skipElement(XMLStreamReader reader) throws XMLStreamException {
     int depth = 1;
     while (depth > 0) {

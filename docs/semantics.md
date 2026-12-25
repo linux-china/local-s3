@@ -911,6 +911,7 @@ What is checked is the structure that Amazon S3 checks, so a configuration that 
 | Configuration | Answer |
 |---|---|
 | Not well-formed XML, a document type, a root element other than `LifecycleConfiguration`, no `Rule`, or an element other than `Rule` in it | `400 MalformedXML` |
+| An element that Amazon S3 doesn't document in the rule, the action, the `Filter`, the `And` or the `Tag` that it is in, e.g. a misspelled one, an element in the place of a text, or a `Tag` without a `Key` | `400 MalformedXML` |
 | A rule whose `Status` isn't `Enabled` or `Disabled` | `400 MalformedXML` |
 | A rule without an action (`Expiration`, `Transition`, `NoncurrentVersionExpiration`, `NoncurrentVersionTransition` or `AbortIncompleteMultipartUpload`) | `400 InvalidRequest` |
 | More than 1000 rules | `400 InvalidRequest` |
@@ -922,14 +923,15 @@ What is checked is the structure that Amazon S3 checks, so a configuration that 
 | A `Days` of an `Expiration`, a `NoncurrentDays` of a `NoncurrentVersionExpiration` or a `DaysAfterInitiation` below 1; a `Days` of a `Transition`, a `NoncurrentDays` of a `NoncurrentVersionTransition`, a `NewerNoncurrentVersions` or an object size below 0 | `400 InvalidArgument` |
 | A number of days above 1,000,000, a limit of LocalS3 that keeps the `expiry-date` of `x-amz-expiration` a four-digit year | `400 InvalidArgument` |
 
-The contents of the filters and actions aren't checked beyond that.
+The contents of the filters and actions aren't checked beyond that. A configuration that is accepted is one that LocalS3
+can apply: it is read, when it is put, the way it is when its rules are applied.
 
-A configuration stored before these checks, e.g. in the data path of an older version of LocalS3, that LocalS3 can't
-read is logged once and has no rules: its bucket keeps answering requests, without `x-amz-expiration`, and no rule of
-it is applied until it is put again or deleted. A run that fails on one bucket is logged, and the other buckets are
-still applied. The document is stored as it was put, except that a
-rule without an `ID` gets a generated one, like on Amazon S3, and `GetBucketLifecycleConfiguration` returns it as is, with the `x-amz-transition-default-minimum-object-size` it
-was put with, `all_storage_classes_128K` by default. A bucket without a configuration answers
+A configuration stored before these checks, e.g. in the data path of an older version of LocalS3, keeps its rules, whose
+unknown elements are ignored. One that LocalS3 can't read is logged once and has no rules: its bucket keeps answering
+requests, without `x-amz-expiration`, and no rule of it is applied until it is put again or deleted. A run that fails
+on one bucket is logged, and the other buckets are still applied. The document is stored as it was put, except that a
+rule without an `ID` gets a generated one, like on Amazon S3, and `GetBucketLifecycleConfiguration` returns it as is,
+with the `x-amz-transition-default-minimum-object-size` it was put with, `all_storage_classes_128K` by default. A bucket without a configuration answers
 `404 NoSuchLifecycleConfiguration`; deleting the configuration of such a bucket succeeds.
 
 ## Object Lock

@@ -551,6 +551,12 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   client gave up, and the space of an `IN_MEMORY` service stayed taken until a restart. A small body that lost a part to
   such an error could even be stored without it. Copying the initial data into the heap and writing a content file clean
   up after an `Error` as well; see [error responses](docs/deployment.md#error-responses).
++ **A lifecycle configuration that is accepted is applied.** `PutBucketLifecycleConfiguration` skipped the elements that
+  it didn't know, and answered `200` to a configuration that LocalS3 then failed to read, so that none of its rules
+  expired anything; a misspelled element of a `Filter`, or a `Tag` without a `Key`, made a rule apply to every object. An
+  unknown element is answered `400 MalformedXML` now, like an element in the place of a text; see
+  [lifecycle configuration](docs/semantics.md#lifecycle-configuration). A configuration that is already stored keeps the
+  rules it had.
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a
