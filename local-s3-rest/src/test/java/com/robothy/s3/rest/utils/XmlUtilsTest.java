@@ -51,4 +51,41 @@ class XmlUtilsTest {
     assertEquals(policy, XmlUtils.fromXml(xml, AccessControlPolicy.class));
   }
 
+  /**
+   * Every character is either written so that it is read back, or replaced: none makes the document unreadable. A
+   * surrogate is a character only with its other half, so the halves are left out.
+   */
+  @Test
+  void writesADocumentThatIsReadableWhateverItsCharacters() {
+    for (int c = 0; c <= Character.MAX_VALUE; c++) {
+      if (Character.isSurrogate((char) c)) {
+        continue;
+      }
+      boolean valid = c >= 0x20 && c < 0xFFFE || c == '\t' || c == '\n' || c == '\r';
+      String value = "a" + (char) c + "b";
+      String expected = valid ? value : "a\uFFFDb";
+      FieldOrder model = new FieldOrder(value, value, value);
+
+      for (String xml : List.of(XmlUtils.toXml(model), XmlUtils.toPrettyXml(model))) {
+        assertEquals(new FieldOrder(expected, expected, expected), XmlUtils.fromXml(xml, FieldOrder.class),
+            () -> "U+%04X".formatted((int) value.charAt(1)));
+      }
+    }
+  }
+
+  @Test
+  void replacesACharacterOfAnAttribute() {
+    Grantee grantee = new Grantee();
+    grantee.setType("a\u0001b\uFFFFc");
+
+    assertTrue(XmlUtils.toXml(grantee).contains("xsi:type=\"a\uFFFDb\uFFFDc\""), XmlUtils.toXml(grantee));
+  }
+
+  @Test
+  void keepsAValueThatLooksLikeACharacterReference() {
+    FieldOrder model = new FieldOrder("&#xfffe;", "&#xffff;", "\uD83D\uDE00");
+
+    assertEquals(model, XmlUtils.fromXml(XmlUtils.toXml(model), FieldOrder.class));
+  }
+
 }

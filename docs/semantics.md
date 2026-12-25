@@ -9,6 +9,7 @@ Amazon S3 would refuse.
 - [Stored, not applied](#stored-not-applied)
 - [Request validation](#request-validation)
 - [Malformed requests](#malformed-requests)
+- [Keys with control characters](#keys-with-control-characters)
 - [Conditional requests](#conditional-requests)
 - [Range requests](#range-requests)
 - [Versioning](#versioning)
@@ -208,6 +209,25 @@ S3 Tables and the Iceberg REST catalog name the value, and its place in the requ
 value, e.g. `/updates/0/schema-id`. Some values of another type that can be read as the one of their field are accepted,
 like `"5"` for a number, though not among the values of a [vector](apis.md#supported-amazon-s3-vectors-apis), nor in what
 a request adds to the [metadata of an Iceberg table](data-tools.md#what-it-is-checked-against).
+
+## Keys with control characters
+
+An object key may hold any character, but XML 1.0 can't carry all of them: not the control characters below `U+0020`
+other than tab, line feed and carriage return, nor `U+FFFE` and `U+FFFF`, not even as a character reference like
+`&#x1;`. LocalS3 stores such a key, e.g. of `PUT /bucket/a%01b`, and **answers `U+FFFD` (`�`) in place of each of these
+characters in every XML document of the S3 API**, errors included, so that one such key doesn't make the listing of its
+bucket unreadable. The key itself is unchanged: `GET`, `HEAD` and `DELETE` of `/bucket/a%01b` find the object.
+
+A key that a listing answers this way isn't the key of the object, and two keys may be answered alike:
+
++ `encoding-type=url` answers the exact keys, as `a%01b`. boto3 asks for it by default when it lists objects and
+  versions, and decodes the keys; the AWS SDK for Java 2.x only does when a request sets it. Amazon S3 documents the
+  parameter for these keys; what it answers without it hasn't been checked against it.
++ Without it, the `NextMarker` of `ListObjects` and the `NextKeyMarker` of `ListObjectVersions` and
+  `ListMultipartUploads` are answered this way too, so a page that ends at such a key may continue at the wrong place,
+  and skip or repeat keys. The `NextContinuationToken` of `ListObjectsV2` carries the exact key.
++ `DeleteObjects` can't name such a key, since its request is an XML document, and answers `400 MalformedXML` to a
+  character reference of one. `DeleteObject` deletes it.
 
 ## Conditional requests
 

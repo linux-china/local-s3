@@ -526,6 +526,11 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   one. Such requests are rejected now, with `400 InvalidArgument` or an error of the tool, and so is a form with an
   `x-amz-meta-*` field whose name no header can have. An object that is stored with such a value is answered with spaces
   in the place of the control characters; see [request validation](docs/semantics.md#request-validation).
++ **A key with a control character no longer makes its bucket unlistable.** XML can't carry e.g. `U+0001`, so after a
+  `PUT /bucket/a%01b` every listing of the bucket without `encoding-type=url` was answered `500 InternalError`, and so
+  were `CreateMultipartUpload` of such a key, which created the upload nevertheless, and a `GET` of one that doesn't
+  exist; a key with `U+FFFE` or `U+FFFF` was answered with a document that no parser reads. Such a character is answered
+  as `U+FFFD` now; see [keys with control characters](docs/semantics.md#keys-with-control-characters).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a

@@ -1,14 +1,22 @@
 package com.robothy.s3.rest.utils;
 
+import com.ctc.wstx.api.InvalidCharHandler;
+import com.ctc.wstx.api.WstxOutputProperties;
 import com.ctc.wstx.stax.WstxInputFactory;
 import com.ctc.wstx.stax.WstxOutputFactory;
 import java.nio.charset.StandardCharsets;
 import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLOutputFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.dataformat.xml.XmlFactory;
 import tools.jackson.dataformat.xml.XmlMapper;
 
 public class XmlUtils {
+
+  /**
+   * Stands in for a character that XML 1.0 can't carry; see {@code docs/semantics.md#keys-with-control-characters}.
+   */
+  private static final char REPLACEMENT = '\uFFFD';
 
   private static final XmlMapper xmlMapper = createXmlMapper();
 
@@ -28,9 +36,13 @@ public class XmlUtils {
     input.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, Boolean.FALSE);
     input.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.FALSE);
     input.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
+    XMLOutputFactory output = new WstxOutputFactory();
+    // Without a handler, Woodstox fails to write a control character, and with it the whole document.
+    output.setProperty(WstxOutputProperties.P_OUTPUT_INVALID_CHAR_HANDLER,
+        new InvalidCharHandler.ReplacingHandler(REPLACEMENT));
     XmlFactory factory = XmlFactory.builderWithJackson2Defaults()
         .xmlInputFactory(input)
-        .xmlOutputFactory(new WstxOutputFactory())
+        .xmlOutputFactory(output)
         .build();
     return new S3XmlMapper(XmlMapper.builder(factory)
         .configureForJackson2()
@@ -54,7 +66,7 @@ public class XmlUtils {
 
     @Override
     public String writeValueAsString(Object value) {
-      return S3XmlNamespace.declareOn(super.writeValueAsString(value));
+      return finish(super.writeValueAsString(value));
     }
 
     @Override
@@ -69,8 +81,21 @@ public class XmlUtils {
   }
 
   public static String toPrettyXml(Object object) {
-    // The writer of a mapper doesn't go through writeValueAsString, so the namespace is declared here too.
-    return S3XmlNamespace.declareOn(xmlMapper.writerWithDefaultPrettyPrinter().writeValueAsString(object));
+    // The writer of a mapper doesn't go through writeValueAsString, so the document is finished here too.
+    return finish(xmlMapper.writerWithDefaultPrettyPrinter().writeValueAsString(object));
+  }
+
+  private static String finish(String xml) {
+    return S3XmlNamespace.declareOn(replaceNoncharacters(xml));
+  }
+
+  /**
+   * Woodstox doesn't ask its handler about U+FFFE and U+FFFF, but writes them as character references, which no parser
+   * accepts. The references of the document are only ever its own: the {@code &} of a value is written as
+   * {@code &amp;}.
+   */
+  private static String replaceNoncharacters(String xml) {
+    return xml.replace("&#xfffe;", String.valueOf(REPLACEMENT)).replace("&#xffff;", String.valueOf(REPLACEMENT));
   }
 
   public static  <T> T fromXml(String xml, Class<T> clazz) {
