@@ -50,20 +50,25 @@ final class FileSystemLocalS3VectorsManager implements LocalS3VectorsManager {
     Objects.requireNonNull(persistencePolicy, "persistencePolicy");
     // One store per data directory, which holds the metadata and stays open: it is both loaded from and written to.
     this.localS3Store = LocalS3Store.persistent(dataPath, persistencePolicy);
-    this.metadataStore = MVStoreVectorBucketMetadataStore.create(localS3Store);
-    this.vectorsMetadata = new S3VectorsMetadataLoader().load(metadataStore);
-    VectorStorageIds.seedGenerator(vectorsMetadata);
+    try {
+      this.metadataStore = MVStoreVectorBucketMetadataStore.create(localS3Store);
+      this.vectorsMetadata = new S3VectorsMetadataLoader().load(metadataStore);
+      VectorStorageIds.seedGenerator(vectorsMetadata);
 
-    // Vector data belongs to the data path, not to the working directory, which may not even be writable.
-    // The vectors that a change deletes are deleted once the vector bucket is persisted, and the vectors that it
-    // writes are deleted if it fails.
-    TransactionalVectorStorage vectorStorage = new TransactionalVectorStorage(
-        VectorStorage.createFileSystem(LocalS3VectorsManager.vectorStorageDirectory(dataPath)));
-    this.vectorStorage = vectorStorage;
-    BucketGuard bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
-        bucketName -> vectorsMetadata.getVectorBucketMetadata(bucketName).orElse(null), metadataStore, vectorStorage,
-        this::reloadVectorBucketMetadata);
-    this.s3VectorsService = S3VectorsService.create(vectorsMetadata, vectorStorage, bucketGuard);
+      // Vector data belongs to the data path, not to the working directory, which may not even be writable.
+      // The vectors that a change deletes are deleted once the vector bucket is persisted, and the vectors that it
+      // writes are deleted if it fails.
+      TransactionalVectorStorage vectorStorage = new TransactionalVectorStorage(
+          VectorStorage.createFileSystem(LocalS3VectorsManager.vectorStorageDirectory(dataPath)));
+      this.vectorStorage = vectorStorage;
+      BucketGuard bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
+          bucketName -> vectorsMetadata.getVectorBucketMetadata(bucketName).orElse(null), metadataStore, vectorStorage,
+          this::reloadVectorBucketMetadata);
+      this.s3VectorsService = S3VectorsService.create(vectorsMetadata, vectorStorage, bucketGuard);
+    } catch (Throwable e) {
+      localS3Store.closeAfter(e);
+      throw e;
+    }
   }
 
   @Override

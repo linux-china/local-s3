@@ -189,7 +189,12 @@ public class LocalS3 implements AutoCloseable {
         try {
             startServer();
         } catch (Throwable e) {
-            stopServer();
+            // Here rather than in shutdown(), which does nothing for a service that isn't running.
+            try {
+                releaseResources();
+            } catch (RuntimeException failure) {
+                e.addSuppressed(failure);
+            }
             throw e;
         }
         running = true;
@@ -845,8 +850,14 @@ public class LocalS3 implements AutoCloseable {
         running = false;
         removeShutdownHook();
         stopLifecycleSchedule();
-        stopServer();
-        closePersistentManagers();
+        releaseResources();
+    }
+
+    /**
+     * Stop the server and release the data directory, as far as {@linkplain #startServer()} got.
+     */
+    private void releaseResources() {
+        releaseAll(this::stopServer, this::closePersistentManagers);
     }
 
     /**
@@ -878,7 +889,7 @@ public class LocalS3 implements AutoCloseable {
     }
 
     /**
-     * Release the holds on the store of the data directory, in order and every one of them: a hold that was left behind
+     * Run the releases in order and every one of them: a hold on the store of the data directory that was left behind
      * because an earlier release failed would keep the directory locked, and no other service could open it. The first
      * failure is raised, with the later ones suppressed on it.
      *

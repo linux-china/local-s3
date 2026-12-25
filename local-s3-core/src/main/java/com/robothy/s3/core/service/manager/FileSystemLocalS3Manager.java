@@ -48,15 +48,20 @@ final class FileSystemLocalS3Manager implements LocalS3Manager {
     Objects.requireNonNull(persistencePolicy, "persistencePolicy");
     // One store per service, which holds the metadata and stays open: it is both loaded from and written to.
     this.localS3Store = LocalS3Store.persistent(dataDirectory, persistencePolicy);
-    this.bucketMetaStore = MVStoreBucketMetadataStore.create(localS3Store);
-    this.s3Metadata = FileSystemS3MetadataLoader.create().load(bucketMetaStore);
-    this.storage = new TransactionalStorage(
-        Storage.createPersistent(Paths.get(dataDirectory.toAbsolutePath().toString(), STORAGE_DIRECTORY)));
-    this.bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
-        bucketName -> s3Metadata.getBucketMetadata(bucketName).orElse(null), bucketMetaStore, storage,
-        this::reloadBucketMetadata);
-    this.bucketService = createBucketService();
-    this.objectService = createObjectService();
+    try {
+      this.bucketMetaStore = MVStoreBucketMetadataStore.create(localS3Store);
+      this.s3Metadata = FileSystemS3MetadataLoader.create().load(bucketMetaStore);
+      this.storage = new TransactionalStorage(
+          Storage.createPersistent(Paths.get(dataDirectory.toAbsolutePath().toString(), STORAGE_DIRECTORY)));
+      this.bucketGuard = new DefaultBucketGuard<>(BucketLock.create(),
+          bucketName -> s3Metadata.getBucketMetadata(bucketName).orElse(null), bucketMetaStore, storage,
+          this::reloadBucketMetadata);
+      this.bucketService = createBucketService();
+      this.objectService = createObjectService();
+    } catch (Throwable e) {
+      localS3Store.closeAfter(e);
+      throw e;
+    }
   }
 
   @Override

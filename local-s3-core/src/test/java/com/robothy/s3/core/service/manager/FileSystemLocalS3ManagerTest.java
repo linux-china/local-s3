@@ -70,6 +70,23 @@ class FileSystemLocalS3ManagerTest {
   }
 
   /**
+   * The caller gets no manager to close when creating one fails, so the store would lock the directory until the JVM
+   * exits.
+   */
+  @Test
+  void releasesTheDataDirectoryIfItsMetadataCannotBeLoaded() {
+    try (LocalS3Store store = LocalS3Store.persistent(dataPath)) {
+      store.store().<String, String>openMap("buckets").put(BUCKET, "not JSON");
+    }
+
+    assertThrows(RuntimeException.class, () -> LocalS3Manager.createFileSystemS3Manager(dataPath));
+
+    try (LocalS3Store released = LocalS3Store.readOnly(dataPath)) {
+      assertTrue(released.isReadOnly(), "The data directory is still held.");
+    }
+  }
+
+  /**
    * The tagging of a bucket is part of the metadata of the bucket, which a restarted service loads.
    */
   @Test

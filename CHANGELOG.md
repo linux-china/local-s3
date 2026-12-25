@@ -567,6 +567,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   `400 InvalidArgument` for every object, rather than only for one that was uploaded in parts.
 + A plain HTTP connection that an object uploaded in parts was downloaded on is closed after `idleConnectionTimeoutSeconds`
   like any other. It was taken for one with a request in flight, and stayed open until the client closed it.
++ **A `PERSISTENCE` service that fails to start releases its data directory**, e.g. when its port is taken or its metadata
+  can't be loaded. The directory stayed locked until the JVM exited, so another process that opened it failed with a
+  `DataPathLockedException`, even after `close()`.
 
 + **LocalS3 embedded in a GraalVM native executable**, e.g. a Spring Boot application with the starter built with
   `nativeCompile`, failed its first request: the jars carried a hand-written list of the classes that Jackson reads and

@@ -548,6 +548,20 @@ public final class LocalS3Store implements AutoCloseable {
   }
 
   /**
+   * Release the store for a holder that failed to be created, e.g. because its metadata can't be loaded: nobody gets
+   * the holder to close it, so the store would keep its data directory locked until the JVM exits.
+   *
+   * @param failure why the holder failed, which a failure to close the store is suppressed on.
+   */
+  public void closeAfter(Throwable failure) {
+    try {
+      close();
+    } catch (RuntimeException e) {
+      failure.addSuppressed(e);
+    }
+  }
+
+  /**
    * Close the store and its file, which the last holder has released, and run what waits for its changes to be written.
    * The data directory belongs to this store until that has run: it deletes content, and vectors from the files that the
    * next service of the directory loads.

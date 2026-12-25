@@ -27,6 +27,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -637,6 +638,73 @@ class LocalS3Test {
       }
       assertEquals(threads, countLocalS3Threads(), "The event loop threads are released.");
       assertDoesNotThrow(localS3::shutdown);
+    }
+  }
+
+  /**
+   * Every manager of a {@code PERSISTENCE} service holds the store of the data directory by the time the port is bound,
+   * and {@linkplain LocalS3#shutdown()} does nothing for a service that failed to start, so {@linkplain LocalS3#start()}
+   * has to release them itself.
+   */
+  @Test
+  void failedStartReleasesTheDataDirectory() throws Exception {
+    Path dataPath = Files.createTempDirectory("local-s3");
+    try {
+      LocalS3 localS3;
+      try (ServerSocket occupied = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+        localS3 = LocalS3.builder()
+            .port(occupied.getLocalPort())
+            .mode(LocalS3Mode.PERSISTENCE)
+            .dataPath(dataPath.toString())
+            .icebergCatalog(true)
+            .buckets("a-bucket")
+            .build();
+
+        assertThrows(BindException.class, localS3::start);
+        assertDataDirectoryReleased(dataPath);
+      }
+
+      // The same service starts once the port is free, and serves the directory.
+      localS3.start();
+      try {
+        assertDoesNotThrow(() -> localS3.getS3Manager().bucketService().getBucket("a-bucket"));
+      } finally {
+        localS3.shutdown();
+      }
+      assertDataDirectoryReleased(dataPath);
+    } finally {
+      deleteDirectory(dataPath);
+    }
+  }
+
+  /**
+   * A manager that fails to load its data isn't handed to the service, which therefore can't close it.
+   */
+  @Test
+  void startThatFailsToLoadTheVectorsReleasesTheDataDirectory() throws Exception {
+    Path dataPath = Files.createTempDirectory("local-s3");
+    try {
+      Files.createFile(dataPath.resolve("vectors"));
+      LocalS3 localS3 = LocalS3.builder()
+          .port(-1)
+          .mode(LocalS3Mode.PERSISTENCE)
+          .dataPath(dataPath.toString())
+          .build();
+
+      assertThrows(UncheckedIOException.class, localS3::start);
+      assertDataDirectoryReleased(dataPath);
+    } finally {
+      deleteDirectory(dataPath);
+    }
+  }
+
+  /**
+   * Assert that no service of this JVM holds the store of a data directory, which locks it against other processes: a
+   * store that is still held is shared, and writable.
+   */
+  private static void assertDataDirectoryReleased(Path dataPath) {
+    try (LocalS3Store released = LocalS3Store.readOnly(dataPath)) {
+      assertTrue(released.isReadOnly(), "The data directory is still held.");
     }
   }
 

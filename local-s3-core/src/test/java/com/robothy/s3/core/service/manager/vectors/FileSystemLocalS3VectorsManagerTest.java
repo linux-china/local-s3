@@ -293,4 +293,20 @@ class FileSystemLocalS3VectorsManagerTest {
     assertEquals(Map.of("owner", "me"),
         restarted.listTagsForResource(new VectorResourceIdentifier("bucket", "index")).tags());
   }
+
+  /**
+   * The caller gets no manager to close when creating one fails, so the store would lock the directory until the JVM
+   * exits.
+   */
+  @Test
+  void releasesTheDataDirectoryIfItsVectorsCannotBeLoaded(@TempDir Path dataPath) throws IOException {
+    // A file where the directory of the vectors belongs.
+    Files.createFile(LocalS3VectorsManager.vectorStorageDirectory(dataPath).getParent());
+
+    assertThrows(UncheckedIOException.class, () -> LocalS3VectorsManager.createFileSystem(dataPath));
+
+    try (LocalS3Store released = LocalS3Store.readOnly(dataPath)) {
+      assertTrue(released.isReadOnly(), "The data directory is still held.");
+    }
+  }
 }

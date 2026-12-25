@@ -596,8 +596,8 @@ public final class LocalS3Service implements Disposable {
 }
 ```
 
-A data directory is opened when a service starts, not when it is built, and released when it is shut down. While it is
-open, it is held by that one service:
+A data directory is opened when a service starts, not when it is built, and released when it is shut down, or when
+`start()` fails, e.g. because the port is taken. While it is open, it is held by that one service:
 
 + **Another process** that opens it, e.g. a second IDE with the same setting, or a test run that is given the directory
   as its data path or as its initial data, fails to start with a `DataPathLockedException`. Give each IDE a directory
