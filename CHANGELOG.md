@@ -536,6 +536,10 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
   content of a text type as UTF-8 whatever its encoding, so an agent got `U+FFFD` in the place of bytes without a sign
   of it. Such content is returned as base64 now, and text no longer begins or ends with half a character where `range`
   cut it; see [text or base64](docs/deployment.md#text-or-base64).
++ **A virtual-hosted request for the key `/` no longer addresses the bucket.** With the bucket in the `Host`, `//` was
+  taken for `/`, so a `DELETE` of the object `/` **deleted the bucket** if it was empty, a `GET` listed it and a `PUT`
+  was a `CreateBucket`; so were those of a key of `/` and spaces. Path-style requests were not affected; see
+  [request validation](docs/semantics.md#request-validation).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a

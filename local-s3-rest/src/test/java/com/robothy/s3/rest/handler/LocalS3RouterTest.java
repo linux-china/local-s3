@@ -118,6 +118,13 @@ class LocalS3RouterTest {
     assertSame(objectPathRule, localS3Router.matchPath(rules, objectOperation6));
     assertEquals("bucket1", objectOperation6.parameter("bucket").get());
     assertEquals("a/b", objectOperation6.parameter("key").get());
+
+    // Only "/" itself is the bucket of the Host: "//" names the key "/".
+    RouterHttpRequest objectOperation7 = RouterHttpRequest.builder().path("//")
+        .headers(Map.of(HttpHeaderNames.HOST.toString(), "bucket1.localhost")).build();
+    assertSame(objectPathRule, localS3Router.matchPath(rules, objectOperation7));
+    assertEquals("bucket1", objectOperation7.parameter("bucket").get());
+    assertEquals("/", objectOperation7.parameter("key").get());
   }
 
   @Test

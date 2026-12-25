@@ -536,9 +536,10 @@ class LocalS3Router extends AbstractRouter implements RequestHeadVerifier {
     Optional<BucketRegion> bucketRegion =
         virtualHostParser.parse(request.getHeaders().get(HttpHeaderNames.HOST.toString()));
     if (bucketRegion.isPresent() && bucketRegion.get().getBucketName().isPresent()) {
-      // A virtual-hosted request addresses the bucket of its Host, so its path is the object key.
+      // A virtual-hosted request addresses the bucket of its Host, so its path is the object key. The path isn't
+      // trimmed, which would take the key "/" for the bucket.
       String bucket = bucketRegion.get().getBucketName().get();
-      return new BucketKey(bucket, "/".equals(trimmedPath) ? "" : path.substring(1));
+      return new BucketKey(bucket, "/".equals(path) ? "" : path.substring(1));
     }
 
     if (path.isEmpty() || "/".equals(trimmedPath) || trimmedPath.isEmpty()) {
@@ -645,7 +646,7 @@ class LocalS3Router extends AbstractRouter implements RequestHeadVerifier {
       }
     } else {
       bucketName = bucketRegion.get().getBucketName().get();
-      if (!"/".equals(trimmedPath)) {
+      if (!"/".equals(path)) { // Not the trimmed path: "//" is the key "/", and a DELETE of it no DeleteBucket.
         objectKey = path.substring(1);
       }
     }
