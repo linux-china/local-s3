@@ -413,6 +413,47 @@ class McpTest {
     }
   }
 
+  /**
+   * The result of {@code resources/read} can't say that it was cut off, so a resource is read as a whole or not at all.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"text/plain", "application/zip"})
+  void refusesToReadAResourceThatIsTooLargeAsAWhole(String contentType) throws Exception {
+    int limit = 4 * 1024 * 1024;
+    LocalS3 localS3 = start();
+    try {
+      putObject(localS3, "fits", contentType, "a".repeat(limit));
+      JsonNode content = rpc(localS3, "resources/read", Map.of("uri", "s3://bucket/fits")).at("/result/contents/0");
+      assertEquals(limit, contentType.startsWith("text/") ? content.path("text").asString().length()
+          : Base64.getDecoder().decode(content.path("blob").asString()).length);
+
+      putObject(localS3, "too-large", contentType, "a".repeat(limit) + "b");
+      JsonNode refused = rpc(localS3, "resources/read", Map.of("uri", "s3://bucket/too-large"));
+      assertFalse(refused.has("result"), "a part of the object was returned");
+      assertEquals(-32602, refused.at("/error/code").asInt());
+      String message = refused.at("/error/message").asString();
+      assertTrue(message.contains(String.valueOf(limit + 1)) && message.contains("read_object"), message);
+
+      // What the message tells the agent to do.
+      JsonNode head = call(localS3, "read_object", Map.of("bucket", "bucket", "key", "too-large", "max_bytes", limit));
+      assertTrue(head.at("/structuredContent/truncated").asBoolean());
+      JsonNode rest = call(localS3, "read_object", Map.of("bucket", "bucket", "key", "too-large",
+          "range", "bytes=" + limit + "-"));
+      assertEquals("bytes " + limit + "-" + limit + "/" + (limit + 1),
+          rest.at("/structuredContent/range").asString());
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  private void putObject(LocalS3 localS3, String key, String contentType, String content) throws Exception {
+    HttpResponse<String> response = client.send(HttpRequest.newBuilder(
+            URI.create("http://127.0.0.1:" + localS3.getPort() + "/bucket/" + key))
+        .header("Content-Type", contentType)
+        .PUT(HttpRequest.BodyPublishers.ofString(content)).build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response.body());
+  }
+
   @Test
   void wantsTheCredentialsOfTheServiceAndALocalOrigin() throws Exception {
     String accessKeyId = "AKIAIOSFODNN7EXAMPLE";

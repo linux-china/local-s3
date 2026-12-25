@@ -764,8 +764,10 @@ e.g. `NoSuchKey: ...`, so the model reads it and corrects its call.
 
 The objects are also **resources**: `resources/list` lists the objects of every bucket, 100 at a time with a cursor,
 as `s3://<bucket>/<key>` with the key percent-encoded, `resources/templates/list` answers the template
-`s3://{bucket}/{key}`, and `resources/read` reads up to 4 MiB of one, as [text or as a base64 blob](#text-or-base64). An
-unknown object is answered with the error `-32002`.
+`s3://{bucket}/{key}`, and `resources/read` reads one of up to 4 MiB, as [text or as a base64 blob](#text-or-base64). An
+unknown object is answered with the error `-32002`. A larger one is answered with the error `-32602`, whose message has
+its size and names `read_object`, rather than cut off at 4 MiB: the result of `resources/read` has no field that tells
+an agent that a part is missing.
 
 The MCP server is guarded like the console, rather than by a signature, which an agent can't make: a service with
 credentials wants `Authorization: Bearer <secret access key>`, or HTTP Basic authentication with the access key ID and

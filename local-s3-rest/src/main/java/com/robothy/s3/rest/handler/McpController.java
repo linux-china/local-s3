@@ -326,7 +326,8 @@ class McpController implements RouterHttpRequestHandler {
             "uriTemplate", S3_SCHEME + "{bucket}/{key}",
             "name", "object",
             "title", "An object of LocalS3",
-            "description", "The content of an object, by its bucket and key.")));
+            "description", "The content of an object of up to " + MAX_READ_BYTES + " bytes, by its bucket and key. "
+                + "The tool read_object reads a larger one in parts.")));
         case "resources/read" -> readResource(params);
         default -> throw new McpError(METHOD_NOT_FOUND, "Method not found: " + method.asString());
       };
@@ -649,6 +650,12 @@ class McpController implements RouterHttpRequestHandler {
     String uri = params.path("uri").asString("");
     ObjectUri target = parseUri(uri);
     ObjectContent object = read(target.bucket(), target.key(), null, null, MAX_READ_BYTES);
+    if (object.truncated()) {
+      // The protocol has no field for it, and a client needn't show the model a "_meta", so a part would pass for the
+      // whole object.
+      throw new McpError(INVALID_PARAMS, "The object " + uri + " has " + object.size() + " bytes, and resources/read "
+          + "returns at most " + MAX_READ_BYTES + ". Read it in parts with the tool read_object, which takes a range.");
+    }
     Map<String, Object> content = new LinkedHashMap<>();
     content.put("uri", uri);
     content.put("mimeType", object.contentType());

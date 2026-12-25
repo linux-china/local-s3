@@ -543,6 +543,9 @@ Docker allocates its host port now, so `getPort()` is answered once the containe
 + **`ListObjectVersions` tells the latest version on every page.** A page that started within a key answered
   `IsLatest` `false` for all of its versions, also when the versions of the previous page had been deleted and the first
   one left was the latest; see [versioning](docs/semantics.md#versioning).
++ **`resources/read` of the MCP server no longer cuts off a large object silently.** It returned the first 4 MiB, and
+  an agent couldn't tell that the rest was missing. It answers an error now, with the size of the object, that names
+  the tool `read_object`, which reads it in parts; see [MCP server](docs/deployment.md#mcp-server).
 + `PutObjectTagging` with an empty `TagSet` removes the tags of the object; it was answered `500 InternalError`. A
   `Tagging` without a `TagSet` is answered `400 MalformedXML`.
 + **A malformed request is an error of the client in every protocol**, rather than a `500` that an SDK retries: a
