@@ -133,22 +133,7 @@ class LargeUploadTest {
       byte[] part3 = randomBytes(5 * 1024);
       byte[] content = concat(part1, part2, part3);
 
-      HttpResponse<String> created = send(localS3, "POST", "/bucket/parts?uploads", new byte[0]);
-      Matcher uploadId = Pattern.compile("<UploadId>([^<]+)</UploadId>").matcher(created.body());
-      assertTrue(uploadId.find(), created.body());
-      StringBuilder completion = new StringBuilder("<CompleteMultipartUpload>");
-      List<byte[]> parts = List.of(part1, part2, part3);
-      for (int i = 0; i < parts.size(); i++) {
-        HttpResponse<String> uploaded = send(localS3, "PUT",
-            "/bucket/parts?partNumber=" + (i + 1) + "&uploadId=" + uploadId.group(1), parts.get(i));
-        assertEquals(200, uploaded.statusCode(), uploaded.body());
-        completion.append("<Part><PartNumber>").append(i + 1).append("</PartNumber><ETag>")
-            .append(uploaded.headers().firstValue("ETag").orElseThrow()).append("</ETag></Part>");
-      }
-      completion.append("</CompleteMultipartUpload>");
-      HttpResponse<String> completed = send(localS3, "POST", "/bucket/parts?uploadId=" + uploadId.group(1),
-          completion.toString().getBytes());
-      assertEquals(200, completed.statusCode(), completed.body());
+      HttpResponse<String> completed = uploadParts(localS3, "/bucket/parts", List.of(part1, part2, part3));
       assertTrue(completed.body().contains("-3"), "The entity tag of an object uploaded in 3 parts.");
 
       HttpResponse<byte[]> whole = get(localS3, "/bucket/parts", null);
@@ -171,12 +156,67 @@ class LargeUploadTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(LocalS3Mode.class)
+  void closesAnIdleConnectionThatReceivedAnObjectCompletedFromParts(LocalS3Mode mode, @TempDir Path dataPath)
+      throws Exception {
+    LocalS3 localS3 = start(mode, dataPath, 1);
+    try {
+      byte[] part1 = randomBytes(5 * 1024 * 1024);
+      byte[] part2 = randomBytes(5 * 1024);
+      uploadParts(localS3, "/bucket/parts", List.of(part1, part2));
+
+      try (Socket socket = new Socket("127.0.0.1", localS3.getPort())) {
+        // The connection is kept alive, so the stream only ends once the service closes the idle connection.
+        socket.setSoTimeout(10_000);
+        socket.getOutputStream().write("GET /bucket/parts HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            .getBytes(StandardCharsets.ISO_8859_1));
+        socket.getOutputStream().flush();
+        byte[] response = socket.getInputStream().readAllBytes();
+
+        int bodyStart = new String(response, StandardCharsets.ISO_8859_1).indexOf("\r\n\r\n") + 4;
+        assertArrayEquals(concat(part1, part2), Arrays.copyOfRange(response, bodyStart, response.length));
+      }
+    } finally {
+      localS3.shutdown();
+    }
+  }
+
+  /**
+   * Upload an object in parts.
+   *
+   * @return the response to the {@code CompleteMultipartUpload}.
+   */
+  private HttpResponse<String> uploadParts(LocalS3 localS3, String path, List<byte[]> parts) throws Exception {
+    HttpResponse<String> created = send(localS3, "POST", path + "?uploads", new byte[0]);
+    Matcher uploadId = Pattern.compile("<UploadId>([^<]+)</UploadId>").matcher(created.body());
+    assertTrue(uploadId.find(), created.body());
+    StringBuilder completion = new StringBuilder("<CompleteMultipartUpload>");
+    for (int i = 0; i < parts.size(); i++) {
+      HttpResponse<String> uploaded = send(localS3, "PUT",
+          path + "?partNumber=" + (i + 1) + "&uploadId=" + uploadId.group(1), parts.get(i));
+      assertEquals(200, uploaded.statusCode(), uploaded.body());
+      completion.append("<Part><PartNumber>").append(i + 1).append("</PartNumber><ETag>")
+          .append(uploaded.headers().firstValue("ETag").orElseThrow()).append("</ETag></Part>");
+    }
+    completion.append("</CompleteMultipartUpload>");
+    HttpResponse<String> completed = send(localS3, "POST", path + "?uploadId=" + uploadId.group(1),
+        completion.toString().getBytes());
+    assertEquals(200, completed.statusCode(), completed.body());
+    return completed;
+  }
+
   private static LocalS3 start(LocalS3Mode mode, Path dataPath) {
+    return start(mode, dataPath, LocalS3Config.DEFAULT_IDLE_CONNECTION_TIMEOUT_SECONDS);
+  }
+
+  private static LocalS3 start(LocalS3Mode mode, Path dataPath, long idleConnectionTimeoutSeconds) {
     LocalS3Builder builder = LocalS3.builder()
         .port(-1)
         .mode(mode)
         .buckets("bucket")
-        .netty(netty -> netty.requestBodyFileThreshold(FILE_THRESHOLD));
+        .netty(netty -> netty.requestBodyFileThreshold(FILE_THRESHOLD)
+            .idleConnectionTimeoutSeconds(idleConnectionTimeoutSeconds));
     if (mode == LocalS3Mode.PERSISTENCE) {
       builder.dataPath(dataPath.toString());
     }

@@ -2,11 +2,11 @@ package com.robothy.s3.rest.netty;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
-import io.netty.handler.codec.http.HttpChunkedInput;
 import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpStatusClass;
 import io.netty.handler.codec.http.LastHttpContent;
+import io.netty.handler.stream.ChunkedInput;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
 import java.util.concurrent.TimeUnit;
@@ -62,14 +62,15 @@ public class IdleConnectionHandler extends IdleStateHandler {
   }
 
   /**
-   * A response ends with a full response, the last content, or the chunked input of a streamed body.
+   * A response ends with a full response, the last content, or the chunked input of a streamed body, whichever type it
+   * has: its last chunk is only written behind this handler, which never sees it.
    * An interim response, e.g. {@code 100 Continue}, doesn't end the request.
    */
   private static boolean isEndOfResponse(Object msg) {
     if (msg instanceof HttpResponse response && response.status().codeClass() == HttpStatusClass.INFORMATIONAL) {
       return false;
     }
-    return msg instanceof LastHttpContent || msg instanceof HttpChunkedInput;
+    return msg instanceof LastHttpContent || msg instanceof ChunkedInput<?>;
   }
 
   @Override
